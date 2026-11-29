@@ -47,12 +47,32 @@ public class PlaceOrderServlet extends HttpServlet {
 
         HttpSession session = request.getSession();
 
-        // 1. Nhận thông tin khách hàng và hình thức đặt món
+        // 1. Nhận thông tin khách hàng, kênh đặt món và hình thức phục vụ
         String customerName = request.getParameter("customerName");
         String customerPhone = request.getParameter("customerPhone");
         String note = request.getParameter("note");
+        String orderChannel = request.getParameter("orderChannel"); // "online" hoặc "qr"
         String orderType = request.getParameter("orderType"); // "TaiCho" hoặc "MangVe"
         String usePointsStr = request.getParameter("usePoints"); // Số điểm khách muốn sử dụng
+        String paymentMethod = request.getParameter("paymentMethod"); // "TienMat" hoặc "Online"
+        String onlinePaymentToken = request.getParameter("onlinePaymentToken");
+
+        boolean isQrMode = "qr".equalsIgnoreCase(orderChannel)
+                && "qr".equals(session.getAttribute("menuMode"));
+        String redirectMenuUrl = request.getContextPath() + "/cart";
+        if (isQrMode) {
+            Object sessTableId = session.getAttribute("sessionTableId");
+            String rawTableParam = request.getParameter("tableId");
+            Integer qrTableId = parseIntSafe(rawTableParam);
+            if (qrTableId == null && sessTableId instanceof Number) {
+                qrTableId = ((Number) sessTableId).intValue();
+            } else if (qrTableId == null && sessTableId != null) {
+                qrTableId = parseIntSafe(String.valueOf(sessTableId));
+            }
+            if (qrTableId != null && qrTableId > 0) {
+                redirectMenuUrl = request.getContextPath() + "/cart?tableId=" + qrTableId;
+            }
+        }
 
         // 2. Nhận thông tin giỏ hàng
         String[] drinkIds = request.getParameterValues("drinkIds");
@@ -64,7 +84,7 @@ public class PlaceOrderServlet extends HttpServlet {
             quantities == null || drinkIds.length != quantities.length) {
 
             session.setAttribute("orderError", "Thông tin đặt món hoặc giỏ hàng không hợp lệ!");
-            response.sendRedirect(request.getContextPath() + "/menu");
+            response.sendRedirect(redirectMenuUrl);
             return;
         }
 
@@ -73,13 +93,13 @@ public class PlaceOrderServlet extends HttpServlet {
 
         if (customerName.isEmpty() || customerPhone.isEmpty()) {
             session.setAttribute("orderError", "Thông tin đặt món hoặc giỏ hàng không hợp lệ!");
-            response.sendRedirect(request.getContextPath() + "/menu");
+            response.sendRedirect(redirectMenuUrl);
             return;
         }
 
         if (!customerPhone.matches("^(03|05|07|08|09)\\d{8}$")) {
             session.setAttribute("orderError", "Số điện thoại không hợp lệ! Vui lòng nhập 10 chữ số bắt đầu bằng các đầu số 03, 05, 07, 08 hoặc 09 (Ví dụ: 0912345678, 0381234567).");
-            response.sendRedirect(request.getContextPath() + "/menu");
+            response.sendRedirect(redirectMenuUrl);
             return;
         }
 
@@ -123,44 +143,50 @@ public class PlaceOrderServlet extends HttpServlet {
                 usedPoints = 0;
             }
 
-            // 5. Xác định Hình thức hóa đơn & Bàn phục vụ (TaiCho hoặc MangVe)
-            String finalOrderType = ("MangVe".equalsIgnoreCase(orderType)) ? "MangVe" : "TaiCho";
+            // 5. Xác định Hình thức hóa đơn & Bàn phục vụ theo kênh (Online bắt buộc MangVe & không bàn; QR chọn linh hoạt)
+            String finalOrderType;
             Table selectedTable = null;
 
-            if ("TaiCho".equals(finalOrderType)) {
-                String tableIdStr = request.getParameter("tableId");
-                if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
-                    Object sessTableIdObj = session.getAttribute("sessionTableId");
-                    if (sessTableIdObj != null) {
-                        tableIdStr = String.valueOf(sessTableIdObj);
-                    }
-                }
-                if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
-                    tableIdStr = request.getParameter("table");
-                }
-                if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
-                    tableIdStr = request.getParameter("qr");
-                }
-
-                TableDao tableDao = new TableDao();
-                if (tableIdStr != null && !tableIdStr.trim().isEmpty()) {
-                    tableIdStr = tableIdStr.trim();
-                    try {
-                        int tableId = Integer.parseInt(tableIdStr);
-                        selectedTable = tableDao.findById(tableId);
-                    } catch (NumberFormatException ex) {
-                        selectedTable = tableDao.findByQR(tableIdStr);
-                        if (selectedTable == null) {
-                            selectedTable = tableDao.findByTenBan(tableIdStr);
+            if (!isQrMode) {
+                finalOrderType = "MangVe";
+                selectedTable = null;
+            } else {
+                finalOrderType = ("MangVe".equalsIgnoreCase(orderType)) ? "MangVe" : "TaiCho";
+                if ("TaiCho".equals(finalOrderType)) {
+                    String tableIdStr = request.getParameter("tableId");
+                    if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
+                        Object sessTableIdObj = session.getAttribute("sessionTableId");
+                        if (sessTableIdObj != null) {
+                            tableIdStr = String.valueOf(sessTableIdObj);
                         }
                     }
-                }
+                    if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
+                        tableIdStr = request.getParameter("table");
+                    }
+                    if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
+                        tableIdStr = request.getParameter("qr");
+                    }
 
-                // Nếu vẫn chưa tìm được bàn khi chọn Phục vụ tại quán, báo lỗi để khách chọn bàn
-                if (selectedTable == null) {
-                    session.setAttribute("orderError", "Vui lòng chọn số bàn quý khách đang ngồi để nhân viên phục vụ tận nơi!");
-                    response.sendRedirect(request.getContextPath() + "/menu");
-                    return;
+                    TableDao tableDao = new TableDao();
+                    if (tableIdStr != null && !tableIdStr.trim().isEmpty()) {
+                        tableIdStr = tableIdStr.trim();
+                        try {
+                            int tableId = Integer.parseInt(tableIdStr);
+                            selectedTable = tableDao.findById(tableId);
+                        } catch (NumberFormatException ex) {
+                            selectedTable = tableDao.findByQR(tableIdStr);
+                            if (selectedTable == null) {
+                                selectedTable = tableDao.findByTenBan(tableIdStr);
+                            }
+                        }
+                    }
+
+                    // Nếu vẫn chưa tìm được bàn khi chọn Phục vụ tại quán, báo lỗi để khách chọn bàn
+                    if (selectedTable == null) {
+                        session.setAttribute("orderError", "Vui lòng chọn số bàn quý khách đang ngồi để nhân viên phục vụ tận nơi!");
+                        response.sendRedirect(redirectMenuUrl);
+                        return;
+                    }
                 }
             }
 
@@ -199,7 +225,7 @@ public class PlaceOrderServlet extends HttpServlet {
 
             if (details.isEmpty()) {
                 session.setAttribute("orderError", "Giỏ hàng của bạn không có món nào đang bán!");
-                response.sendRedirect(request.getContextPath() + "/menu");
+                response.sendRedirect(redirectMenuUrl);
                 return;
             }
 
@@ -214,17 +240,54 @@ public class PlaceOrderServlet extends HttpServlet {
                 session.setAttribute("sessionTableId", selectedTable.getMaBan());
                 session.setAttribute("sessionTableName", selectedTable.getTenBan());
 
-                jakarta.servlet.http.Cookie tableCookie = new jakarta.servlet.http.Cookie("coffee_table_id", String.valueOf(selectedTable.getMaBan()));
-                tableCookie.setMaxAge(24 * 60 * 60);
-                tableCookie.setPath(request.getContextPath().isEmpty() ? "/" : request.getContextPath());
-                response.addCookie(tableCookie);
-
                 String tableNote = "[Vị trí: " + selectedTable.getTenBan() + "]";
                 orderNote = orderNote.isEmpty() ? tableNote : tableNote + " " + orderNote;
             }
             if (usedPoints > 0) {
                 String discountNote = "[Dùng " + usedPoints + " điểm giảm " + String.format("%.1f", discountPercent) + "% (-" + (int)discountAmount + "đ)]";
                 orderNote = orderNote.isEmpty() ? discountNote : orderNote + " " + discountNote;
+            }
+
+            // 7b. Xác thực phương thức thanh toán (Online phải thanh toán trước mới được gửi đơn; Tiền mặt thu khi nhận/đem nước)
+            boolean isOnlinePayment = "Online".equalsIgnoreCase(paymentMethod);
+            if (isOnlinePayment) {
+                Object sessTokenObj = session.getAttribute(OnlinePaymentServlet.SESS_PAYMENT_TOKEN);
+                Object sessAmountObj = session.getAttribute(OnlinePaymentServlet.SESS_PAYMENT_AMOUNT);
+                Object sessTxObj = session.getAttribute(OnlinePaymentServlet.SESS_PAYMENT_TX);
+
+                boolean tokenValid = (sessTokenObj instanceof String)
+                        && onlinePaymentToken != null
+                        && !onlinePaymentToken.trim().isEmpty()
+                        && ((String) sessTokenObj).equals(onlinePaymentToken.trim());
+                boolean amountValid = (sessAmountObj instanceof Number)
+                        && Math.abs(((Number) sessAmountObj).doubleValue() - finalTotal) <= 1.0;
+
+                if (!tokenValid || !amountValid) {
+                    session.setAttribute("orderError", "Đơn thanh toán Online chỉ được gửi sau khi bạn hoàn tất thanh toán!");
+                    response.sendRedirect(redirectMenuUrl);
+                    return;
+                }
+
+                String txCode = sessTxObj != null ? String.valueOf(sessTxObj) : "ONLINE";
+                session.removeAttribute(OnlinePaymentServlet.SESS_PAYMENT_TOKEN);
+                session.removeAttribute(OnlinePaymentServlet.SESS_PAYMENT_AMOUNT);
+                session.removeAttribute(OnlinePaymentServlet.SESS_PAYMENT_TX);
+
+                order.setPhuongThucThanhToan("Online");
+                order.setTrangThaiThanhToan("DaThanhToanOnline");
+                String payNote = "[TT Online - Đã thanh toán | Mã GD: " + txCode + "]";
+                orderNote = orderNote.isEmpty() ? payNote : orderNote + " " + payNote;
+            } else {
+                order.setPhuongThucThanhToan("TienMat");
+                order.setTrangThaiThanhToan("ChuaThanhToan");
+                String payNote = "MangVe".equals(finalOrderType)
+                        ? "[TT Tiền mặt - Thanh toán khi nhận]"
+                        : "[TT Tiền mặt - Thu khi đem nước]";
+                orderNote = orderNote.isEmpty() ? payNote : orderNote + " " + payNote;
+            }
+
+            if (orderNote.length() > 255) {
+                orderNote = orderNote.substring(0, 252) + "...";
             }
 
             order.setGhiChu(orderNote);
@@ -268,7 +331,7 @@ public class PlaceOrderServlet extends HttpServlet {
         } catch (Exception ex) {
             LOGGER.log(Level.SEVERE, "Lỗi xử lý đặt món /place-order", ex);
             session.setAttribute("orderError", "Có lỗi xảy ra trong quá trình đặt món. Vui lòng thử lại sau.");
-            response.sendRedirect(request.getContextPath() + "/menu");
+            response.sendRedirect(redirectMenuUrl);
         }
     }
 

@@ -20,8 +20,11 @@ import java.util.logging.Logger;
 
 /**
  * Servlet hiển thị thực đơn đồ uống cho khách hàng (Không cần đăng nhập).
+ * Tách 2 luồng rõ ràng:
+ * - Online (/menu không có tableId hoặc /menu-online): Chỉ Mang về, không chọn bàn.
+ * - Tại quán / QR (/menu?tableId=...): Khách quét QR vào bàn, tự do chọn Tại quán hoặc Mang đi.
  */
-@WebServlet("/menu")
+@WebServlet(urlPatterns = {"/menu", "/menu-online"})
 public class MenuServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     private static final Logger LOGGER = Logger.getLogger(MenuServlet.class.getName());
@@ -38,97 +41,45 @@ public class MenuServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
-        
-        // Tải danh sách đồ uống đang bán
+
+        // Tải danh sách đồ uống đang bán và danh mục
         List<Drink> drinks = drinkDao.findActive();
-        
-        // Tải danh sách danh mục để làm bộ lọc
         List<Category> categories = categoryDao.findAll();
 
-        // Tải danh sách bàn của quán
         dao.TableDao tableDao = new dao.TableDao();
-        List<entity.Table> tables = tableDao.findAll();
+        HttpSession session = request.getSession(true);
 
-        // Kiểm tra tham số URL gốc TRƯỚC khi fallback Session/Cookie để phân biệt link online với quét QR tại bàn
-        boolean hasTableQuery = isNotBlank(request.getParameter("table"))
-                || isNotBlank(request.getParameter("tableId"))
-                || isNotBlank(request.getParameter("qr"));
-
-        if (!hasTableQuery) {
-            try {
-                HttpSession session = request.getSession(true);
-                LocalDate today = LocalDate.now();
-                String todayStr = today.toString();
-                if (!todayStr.equals(session.getAttribute("onlineVisitCountedDate"))) {
-                    OnlineVisitTracker.recordVisit(today);
-                    session.setAttribute("onlineVisitCountedDate", todayStr);
-                }
-            } catch (Exception ex) {
-                LOGGER.log(Level.WARNING, "Không thể ghi nhận lượt truy cập online tại /menu", ex);
-            }
+        boolean forceOnlineRoute = "/menu-online".equals(request.getServletPath());
+        String tableParam = null;
+        if (!forceOnlineRoute) {
+            tableParam = request.getParameter("table");
+            if (!isNotBlank(tableParam)) tableParam = request.getParameter("tableId");
+            if (!isNotBlank(tableParam)) tableParam = request.getParameter("qr");
         }
 
-        // Tự động nhận diện bàn ăn từ mã QR (Tham số URL: table, tableId, hoặc qr)
-        String tableParam = request.getParameter("table");
-        if (tableParam == null || tableParam.trim().isEmpty()) tableParam = request.getParameter("tableId");
-        if (tableParam == null || tableParam.trim().isEmpty()) tableParam = request.getParameter("qr");
-
-        // Nếu URL không có tham số bàn, thử đọc từ Session
-        if (tableParam == null || tableParam.trim().isEmpty()) {
-            Object sessTableIdObj = request.getSession().getAttribute("sessionTableId");
-            if (sessTableIdObj != null) {
-                tableParam = String.valueOf(sessTableIdObj);
-            }
-        }
-
-        // Nếu Session chưa có, thử đọc từ Cookie trình duyệt (bộ nhớ 1 ngày)
-        if (tableParam == null || tableParam.trim().isEmpty()) {
-            jakarta.servlet.http.Cookie[] cookies = request.getCookies();
-            if (cookies != null) {
-                for (jakarta.servlet.http.Cookie c : cookies) {
-                    if ("coffee_table_id".equals(c.getName()) && c.getValue() != null && !c.getValue().trim().isEmpty()) {
-                        tableParam = c.getValue().trim();
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (tableParam != null && !tableParam.trim().isEmpty()) {
+        entity.Table matchedTable = null;
+        if (isNotBlank(tableParam)) {
             tableParam = tableParam.trim();
-            entity.Table matchedTable = null;
             try {
                 int tableId = Integer.parseInt(tableParam);
                 matchedTable = tableDao.findById(tableId);
             } catch (NumberFormatException e) {
-                // Thử tìm theo mã QR Code hoặc Tên bàn
                 matchedTable = tableDao.findByQR(tableParam);
                 if (matchedTable == null) {
                     matchedTable = tableDao.findByTenBan(tableParam);
                 }
             }
-
-            if (matchedTable != null) {
-                request.setAttribute("scannedTable", matchedTable);
-                request.getSession().setAttribute("sessionTableId", matchedTable.getMaBan());
-                request.getSession().setAttribute("sessionTableName", matchedTable.getTenBan());
-
-                // Ghi nhớ Cookie 24 giờ cho lần truy cập tiếp theo
-                jakarta.servlet.http.Cookie tableCookie = new jakarta.servlet.http.Cookie("coffee_table_id", String.valueOf(matchedTable.getMaBan()));
-                tableCookie.setMaxAge(24 * 60 * 60);
-                tableCookie.setPath(request.getContextPath().isEmpty() ? "/" : request.getContextPath());
-                response.addCookie(tableCookie);
-            }
         }
 
         // Xóa sạch Cookie thông tin khách hàng cũ trên máy khách để tránh dùng nhầm tài khoản/điểm tích lũy
         jakarta.servlet.http.Cookie[] allCookies = request.getCookies();
+        String cookiePath = request.getContextPath().isEmpty() ? "/" : request.getContextPath();
         if (allCookies != null) {
             for (jakarta.servlet.http.Cookie c : allCookies) {
                 if ("coffee_cust_name".equals(c.getName()) || "coffee_cust_phone".equals(c.getName())) {
                     jakarta.servlet.http.Cookie cleanCookie = new jakarta.servlet.http.Cookie(c.getName(), "");
                     cleanCookie.setMaxAge(0);
-                    cleanCookie.setPath(request.getContextPath().isEmpty() ? "/" : request.getContextPath());
+                    cleanCookie.setPath(cookiePath);
                     response.addCookie(cleanCookie);
                 }
             }
@@ -136,10 +87,46 @@ public class MenuServlet extends HttpServlet {
 
         request.setAttribute("drinks", drinks);
         request.setAttribute("categories", categories);
-        request.setAttribute("tables", tables);
 
-        // Chuyển tiếp tới trang giao diện menu khách hàng (nằm trong thư mục customer)
-        request.getRequestDispatcher("/customer/menu.jsp").forward(request, response);
+        if (matchedTable != null) {
+            // LUỒNG 2: KHÁCH QUÉT QR TẠI QUÁN (Có tableId hợp lệ trên URL)
+            List<entity.Table> tables = tableDao.findAll();
+            request.setAttribute("tables", tables);
+            request.setAttribute("scannedTable", matchedTable);
+            request.setAttribute("menuMode", "qr");
+
+            session.setAttribute("menuMode", "qr");
+            session.setAttribute("sessionTableId", matchedTable.getMaBan());
+            session.setAttribute("sessionTableName", matchedTable.getTenBan());
+
+            request.getRequestDispatcher("/customer/menu-qr.jsp").forward(request, response);
+            return;
+        }
+
+        // LUỒNG 1: KHÁCH ĐẶT ONLINE (Không có tableId hợp lệ hoặc qua /menu-online)
+        try {
+            LocalDate today = LocalDate.now();
+            String todayStr = today.toString();
+            if (!todayStr.equals(session.getAttribute("onlineVisitCountedDate"))) {
+                OnlineVisitTracker.recordVisit(today);
+                session.setAttribute("onlineVisitCountedDate", todayStr);
+            }
+        } catch (Exception ex) {
+            LOGGER.log(Level.WARNING, "Không thể ghi nhận lượt truy cập online tại /menu", ex);
+        }
+
+        // Dọn sạch session & cookie bàn cũ để trang Online không bị dính bàn QR trước đó
+        session.removeAttribute("sessionTableId");
+        session.removeAttribute("sessionTableName");
+        session.setAttribute("menuMode", "online");
+
+        jakarta.servlet.http.Cookie clearTableCookie = new jakarta.servlet.http.Cookie("coffee_table_id", "");
+        clearTableCookie.setMaxAge(0);
+        clearTableCookie.setPath(cookiePath);
+        response.addCookie(clearTableCookie);
+
+        request.setAttribute("menuMode", "online");
+        request.getRequestDispatcher("/customer/menu-online.jsp").forward(request, response);
     }
 
     @Override

@@ -31,6 +31,12 @@ public class Order implements Serializable {
     @Column(name = "LoaiHoaDon", length = 20)
     private String loaiHoaDon = "TaiCho"; // TaiCho, MangVe
 
+    @Column(name = "PhuongThucThanhToan", length = 20)
+    private String phuongThucThanhToan = "TienMat"; // TienMat, Online
+
+    @Column(name = "TrangThaiThanhToan", length = 30)
+    private String trangThaiThanhToan = "ChuaThanhToan"; // ChuaThanhToan, DaThanhToanOnline
+
     @Column(name = "GhiChu", length = 255)
     private String ghiChu;
 
@@ -109,6 +115,22 @@ public class Order implements Serializable {
 
     public void setLoaiHoaDon(String loaiHoaDon) {
         this.loaiHoaDon = loaiHoaDon;
+    }
+
+    public String getPhuongThucThanhToan() {
+        return phuongThucThanhToan != null ? phuongThucThanhToan.trim() : "TienMat";
+    }
+
+    public void setPhuongThucThanhToan(String phuongThucThanhToan) {
+        this.phuongThucThanhToan = phuongThucThanhToan;
+    }
+
+    public String getTrangThaiThanhToan() {
+        return trangThaiThanhToan != null ? trangThaiThanhToan.trim() : "ChuaThanhToan";
+    }
+
+    public void setTrangThaiThanhToan(String trangThaiThanhToan) {
+        this.trangThaiThanhToan = trangThaiThanhToan;
     }
 
     public String getGhiChu() {

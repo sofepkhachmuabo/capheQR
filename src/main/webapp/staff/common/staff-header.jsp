@@ -353,6 +353,13 @@
                         <span>Điểm Danh / Chấm Công</span>
                     </a>
                 </li>
+                <li class="nav-item">
+                    <a class="nav-link ${currentTab == 'chat' ? 'active' : ''}" href="${pageContext.request.contextPath}/staff/chat">
+                        <i class="bi bi-chat-dots"></i>
+                        <span>Chat Khách Hàng</span>
+                        <span id="staffChatUnreadBadge" class="badge rounded-pill bg-danger chat-unread-badge" style="display: none; font-size: 0.72rem;">0</span>
+                    </a>
+                </li>
             </ul>
 
             <div class="d-flex align-items-center justify-content-end pt-2 pt-lg-0">

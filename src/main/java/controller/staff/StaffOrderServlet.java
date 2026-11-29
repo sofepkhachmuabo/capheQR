@@ -215,6 +215,8 @@ public class StaffOrderServlet extends HttpServlet {
             json.append("\"total\":").append((long)o.getTongTien()).append(",");
             json.append("\"formattedTotal\":\"").append(escapeJson(currencyFmt.format(o.getTongTien()))).append("\",");
             json.append("\"status\":\"").append(escapeJson(o.getTrangThai())).append("\",");
+            json.append("\"paymentMethod\":\"").append(escapeJson(o.getPhuongThucThanhToan())).append("\",");
+            json.append("\"paymentStatus\":\"").append(escapeJson(o.getTrangThaiThanhToan())).append("\",");
             json.append("\"note\":\"").append(escapeJson(o.getGhiChu())).append("\",");
             json.append("\"itemsSummary\":\"").append(escapeJson(itemsSummary.toString())).append("\",");
             json.append("\"itemsHtml\":\"").append(escapeJson(itemsHtml.toString())).append("\"");

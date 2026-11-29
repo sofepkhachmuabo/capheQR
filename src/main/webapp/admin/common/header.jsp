@@ -27,6 +27,7 @@
 
 <c:set var="isInvoices" value="${currentPath == '/admin/invoices'}" />
 <c:set var="isRevenue" value="${currentPath == '/admin/revenue'}" />
+<c:set var="isChat" value="${currentPath == '/admin/chat'}" />
 <c:set var="isFinanceGroup" value="${isInvoices || isRevenue}" />
 
 <c:set var="openDrinks" value="${isDrinksGroup}" />
@@ -134,6 +135,16 @@
                    class="nav-direct-link ${isDashboard ? 'is-active' : ''}">
                     <i class="bi bi-speedometer2"></i>
                     <span class="nav-group-label">Thống kê tổng</span>
+                </a>
+            </li>
+
+            <!-- 1b. Chat Khách hàng -->
+            <li>
+                <a href="${pageContext.request.contextPath}/admin/chat"
+                   class="nav-direct-link ${isChat ? 'is-active' : ''}">
+                    <i class="bi bi-chat-dots"></i>
+                    <span class="nav-group-label">Chat Khách Hàng</span>
+                    <span class="badge rounded-pill bg-danger chat-unread-badge" style="display: none; font-size: 0.72rem;">0</span>
                 </a>
             </li>
 

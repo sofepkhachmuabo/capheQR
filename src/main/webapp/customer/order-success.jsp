@@ -281,6 +281,23 @@
                             </span>
                         </div>
                         
+                        <div class="receipt-row">
+                            <span class="receipt-label">Thanh toán:</span>
+                            <span class="receipt-value">
+                                <c:choose>
+                                    <c:when test="${order.phuongThucThanhToan == 'Online' && order.trangThaiThanhToan == 'DaThanhToanOnline'}">
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-2 py-1">
+                                            <i class="bi bi-check-circle-fill me-1"></i>Đã thanh toán Online
+                                        </span>
+                                    </c:when>
+                                    <c:otherwise>
+                                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill px-2 py-1">
+                                            <i class="bi bi-cash-coin me-1"></i>Tiền mặt (Thu khi đem nước)
+                                        </span>
+                                    </c:otherwise>
+                                </c:choose>
+                            </span>
+                        </div>
                         <c:if test="${not empty order.ghiChu}">
                             <div class="receipt-row">
                                 <span class="receipt-label">Ghi chú:</span>
@@ -322,7 +339,7 @@
                             Tích lũy thêm: <fmt:formatNumber value="${order.tongTien / 10000}" maxFractionDigits="0"/> điểm. Tổng điểm thành viên: ${custPoints}
                         </div>
 
-                        <c:set var="targetTableParam" value="${not empty order.table ? order.table.maBan : sessionScope.sessionTableId}" />
+                        <c:set var="targetTableParam" value="${not empty order.table ? order.table.maBan : (sessionScope.menuMode == 'qr' ? sessionScope.sessionTableId : '')}" />
                         <div class="text-center">
                             <a href="${pageContext.request.contextPath}/menu${not empty targetTableParam ? '?tableId=' : ''}${not empty targetTableParam ? targetTableParam : ''}" class="btn btn-coffee w-100 py-3 rounded-pill" onclick="clearLocalCart()">
                                 <i class="bi bi-cart-plus-fill me-2"></i> Tiếp Tục Đặt Món
@@ -336,7 +353,7 @@
                         <i class="bi bi-x-circle-fill text-danger fs-1 mb-3"></i>
                         <h4 class="fw-bold" style="color: var(--text-main);">Không Tìm Thấy Đơn Hàng</h4>
                         <p class="text-muted mb-4">Hóa đơn này không tồn tại hoặc đã bị xóa khỏi hệ thống.</p>
-                        <c:set var="targetTableParam" value="${sessionScope.sessionTableId}" />
+                        <c:set var="targetTableParam" value="${sessionScope.menuMode == 'qr' ? sessionScope.sessionTableId : ''}" />
                         <a href="${pageContext.request.contextPath}/menu${not empty targetTableParam ? '?tableId=' : ''}${not empty targetTableParam ? targetTableParam : ''}" class="btn btn-coffee px-4 rounded-pill">
                             Tiếp Tục Đặt Món
                         </a>
@@ -364,5 +381,6 @@
         }
         document.addEventListener("DOMContentLoaded", clearLocalCart);
     </script>
+    <jsp:include page="common/customer-chat-widget.jsp" />
 </body>
 </html>

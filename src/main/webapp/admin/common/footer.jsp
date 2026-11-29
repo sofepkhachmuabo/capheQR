@@ -72,5 +72,6 @@
         });
     });
 </script>
+<script src="${pageContext.request.contextPath}/common/js/chat-auto-notifier.js"></script>
 </body>
 </html>

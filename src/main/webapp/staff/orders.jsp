@@ -148,6 +148,20 @@
                         </td>
                         <td class="text-end fw-bold tabular-nums" style="color: var(--text-dark);">
                             <fmt:formatNumber value="${order.tongTien}" type="currency" currencySymbol="đ" maxFractionDigits="0" />
+                            <div class="mt-1">
+                                <c:choose>
+                                    <c:when test="${order.phuongThucThanhToan == 'Online' && order.trangThaiThanhToan == 'DaThanhToanOnline'}">
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill" style="font-size: 0.7rem;">
+                                            <i class="bi bi-check-circle-fill me-1"></i>Đã TT Online
+                                        </span>
+                                    </c:when>
+                                    <c:otherwise>
+                                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill" style="font-size: 0.7rem;">
+                                            <i class="bi bi-cash-coin me-1"></i>Tiền mặt
+                                        </span>
+                                    </c:otherwise>
+                                </c:choose>
+                            </div>
                         </td>
                         <td>
                             <c:choose>
@@ -195,6 +209,8 @@
                                      data-id="${order.maHoaDon}"
                                      data-date="<fmt:formatDate value='${order.ngayTao}' pattern='dd/MM/yyyy HH:mm:ss' />"
                                      data-status="${order.trangThai}"
+                                     data-payment-method="${order.phuongThucThanhToan}"
+                                     data-payment-status="${order.trangThaiThanhToan}"
                                      data-type="${order.loaiHoaDon}"
                                      data-location="${order.loaiHoaDon == 'TaiCho' ? (not empty order.table ? order.table.tenBan : 'Tại quán') : 'Mang về'}"
                                      data-customer-name="${order.customer.hoTen}"
@@ -264,6 +280,8 @@
                                                 data-customer-phone="${order.customer.soDienThoai}"
                                                 data-staff-name="${not empty order.user ? order.user.hoTen : 'Chưa nhận'}"
                                                 data-total-amount="${order.tongTien}"
+                                                data-payment-method="${order.phuongThucThanhToan}"
+                                                data-payment-status="${order.trangThaiThanhToan}"
                                                 data-items="${itemsStr}">
                                             <i class="bi bi-currency-dollar me-1"></i> Thanh toán
                                         </button>
@@ -412,6 +430,8 @@
                         </div>
                     </div>
                     
+                    <div id="paymentModalMethodNote" class="alert py-2 px-3 small mb-3 rounded-3" style="display: none;"></div>
+
                     <div class="d-flex justify-content-between align-items-center p-3 rounded-3" style="background-color: var(--mint-bg); border: 1px solid rgba(0, 112, 74, 0.25);">
                         <span class="fs-6 fw-bold" style="color: var(--mint-text);">Tổng tiền cần thu:</span>
                         <span class="fs-3 fw-bold tabular-nums" id="displayTotalAmount" style="color: var(--primary-color);">0 đ</span>
@@ -558,6 +578,9 @@
 
         // Hiển thị trạng thái
         const status = dataEl.getAttribute("data-status");
+        const payMethod = dataEl.getAttribute("data-payment-method");
+        const payStatus = dataEl.getAttribute("data-payment-status");
+        const isPaidOnline = (payMethod === 'Online' && payStatus === 'DaThanhToanOnline');
         const statusBadgeEl = document.getElementById("detailModalStatusBadge");
         if (statusBadgeEl) {
             let badgeHtml = '';
@@ -566,6 +589,9 @@
             else if (status === 'DaGiao') badgeHtml = '<span class="badge-status status-dagiao">Đã giao món</span>';
             else if (status === 'DaThanhToan') badgeHtml = '<span class="badge-status status-dathanhtoan">Đã thanh toán</span>';
             else if (status === 'DaHuy') badgeHtml = '<span class="badge-status status-dahuy">Đã hủy</span>';
+            badgeHtml += isPaidOnline
+                ? ' <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill ms-1">Đã TT Online</span>'
+                : ' <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill ms-1">Tiền mặt</span>';
             statusBadgeEl.innerHTML = badgeHtml;
         }
 
@@ -609,7 +635,7 @@
                            '  <input type="hidden" name="action" value="update-status">' +
                            '  <input type="hidden" name="id" value="' + orderId + '">' +
                            '  <input type="hidden" name="status" value="DaThanhToan">' +
-                           '  <button type="submit" class="btn btn-success fw-bold py-2 px-3" style="border-radius: 10px;"><i class="bi bi-credit-card-2-back me-1"></i> Xác Nhận Thanh Toán</button>' +
+                           '  <button type="submit" class="btn btn-success fw-bold py-2 px-3" style="border-radius: 10px;">' + (isPaidOnline ? '<i class="bi bi-check2-all me-1"></i> Hoàn tất đơn (Đã TT Online)' : '<i class="bi bi-credit-card-2-back me-1"></i> Xác Nhận Thanh Toán') + '</button>' +
                            '</form>';
         }
         actionContainer.innerHTML = actionsHtml;
@@ -669,6 +695,20 @@
                 const customerPhone = button.getAttribute('data-customer-phone');
                 const staffName = button.getAttribute('data-staff-name');
                 const totalAmount = button.getAttribute('data-total-amount');
+                const payMethod = button.getAttribute('data-payment-method');
+                const payStatus = button.getAttribute('data-payment-status');
+                const methodNoteEl = document.getElementById('paymentModalMethodNote');
+                if (methodNoteEl) {
+                    if (payMethod === 'Online' && payStatus === 'DaThanhToanOnline') {
+                        methodNoteEl.className = 'alert alert-success py-2 px-3 small mb-3 rounded-3 fw-semibold';
+                        methodNoteEl.textContent = 'Khách đã thanh toán Online trước — Không cần thu thêm tiền mặt!';
+                        methodNoteEl.style.display = 'block';
+                    } else {
+                        methodNoteEl.className = 'alert alert-warning py-2 px-3 small mb-3 rounded-3 fw-semibold';
+                        methodNoteEl.textContent = 'Thanh toán Tiền mặt — Nhân viên thu tiền trực tiếp khi đem nước.';
+                        methodNoteEl.style.display = 'block';
+                    }
+                }
                 const items = button.getAttribute('data-items');
 
                 document.getElementById('modalOrderId').value = id;
@@ -753,6 +793,8 @@
                                             ' data-customer-phone="' + escapeHtmlStaff(o.customerPhone) + '"' +
                                             ' data-staff-name="' + escapeHtmlStaff(o.staffName) + '"' +
                                             ' data-total-amount="' + o.total + '"' +
+                                            ' data-payment-method="' + escapeHtmlStaff(o.paymentMethod || 'TienMat') + '"' +
+                                            ' data-payment-status="' + escapeHtmlStaff(o.paymentStatus || 'ChuaThanhToan') + '"' +
                                             ' data-items="' + escapeHtmlStaff(o.itemsSummary || '') + '">' +
                                         '<i class="bi bi-currency-dollar me-1"></i> Thanh toán' +
                                     '</button>';
@@ -766,7 +808,13 @@
                                     '<div class="fw-semibold text-dark">' + escapeHtmlStaff(o.customerName) + '</div>' +
                                     (o.customerPhone ? '<small class="text-muted d-block" style="font-size: 0.78rem;"><i class="bi bi-telephone me-1"></i>' + escapeHtmlStaff(o.customerPhone) + '</small>' : '') +
                                 '</td>' +
-                                '<td class="text-end fw-bold text-dark">' + o.formattedTotal + '</td>' +
+                                '<td class="text-end fw-bold text-dark">' + o.formattedTotal +
+                                    '<div class="mt-1">' +
+                                        ((o.paymentMethod === 'Online' && o.paymentStatus === 'DaThanhToanOnline')
+                                            ? '<span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill" style="font-size:0.7rem;">Đã TT Online</span>'
+                                            : '<span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill" style="font-size:0.7rem;">Tiền mặt</span>') +
+                                    '</div>' +
+                                '</td>' +
                                 '<td>' +
                                     '<span class="text-secondary" style="font-size: 0.95rem;">' +
                                         '<i class="bi bi-person-badge me-1"></i>' + escapeHtmlStaff(o.staffName) +

@@ -101,5 +101,6 @@
 
 <!-- Script Tự động kiểm tra & Thông báo cập nhật chấm công (Real-time Attendance Auto Notifier) -->
 <script src="${pageContext.request.contextPath}/common/js/attendance-auto-notifier.js"></script>
+<script src="${pageContext.request.contextPath}/common/js/chat-auto-notifier.js"></script>
 </body>
 </html>
