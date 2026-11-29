@@ -199,7 +199,7 @@
                     <c:if test="${order.trangThai != 'DaThanhToan' && order.trangThai != 'DaHuy'}">
                         <li class="text-end">
                             <small class="fw-semibold px-2 py-0.5 rounded tabular-nums" style="background-color: rgba(181, 131, 90, 0.16); color: #7c4d24; border: 1px solid rgba(181, 131, 90, 0.35);">
-                                <i class="bi bi-star-fill me-1" style="color: var(--accent-bronze);"></i> +${(int)(order.tongTien / 10000)} điểm tích lũy khi thanh toán
+                                <i class="bi bi-star-fill me-1" style="color: var(--accent-bronze);"></i> +<fmt:formatNumber value="${Math.floor(order.tongTien / 10000)}" maxFractionDigits="0" /> điểm tích lũy khi thanh toán
                             </small>
                         </li>
                     </c:if>
@@ -223,6 +223,14 @@
                                 data-items="${itemsStr}">
                             <i class="bi bi-currency-dollar me-1"></i> Xác Nhận Đã Thanh Toán
                         </button>
+                        <c:if test="${order.tongTien > 0}">
+                            <button type="button" class="btn btn-outline-primary fw-bold"
+                                    style="min-height: 44px; border-radius: 10px;"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#transferBillPaymentModal">
+                                <i class="bi bi-arrow-left-right me-1"></i> Chuyển Tiền Qua Bill Khác Để Thanh Toán
+                            </button>
+                        </c:if>
                         <hr class="my-2 d-print-none" style="border-color: var(--border-hairline);">
                     </c:if>
 
@@ -395,6 +403,89 @@
                     <button type="submit" class="btn btn-brand-primary flex-grow-1 fw-bold">
                         <i class="bi bi-credit-card-2-back me-1"></i> Xác Nhận Thanh Toán
                     </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Chuyển tiền qua bill khác để thanh toán (Không gộp món) -->
+<div class="modal fade" id="transferBillPaymentModal" tabindex="-1" aria-labelledby="transferBillPaymentModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content rounded-4 shadow border-0 overflow-hidden">
+            <div class="modal-header text-white py-3 border-0" style="background-color: var(--primary-color, #183529);">
+                <h5 class="modal-title fw-bold mb-0" id="transferBillPaymentModalLabel">
+                    <i class="bi bi-arrow-left-right text-warning me-2"></i>Chuyển Tiền Sang Bill Khác
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <form action="${pageContext.request.contextPath}/staff/orders/detail" method="post" onsubmit="var b=this.querySelector('button[type=submit]'); if(b){b.disabled=true; b.innerHTML='<span class=\'spinner-border spinner-border-sm me-1\'></span> Đang chuyển...';}">
+                <input type="hidden" name="action" value="transfer-payment">
+                <input type="hidden" name="sourceOrderId" value="${order.maHoaDon}">
+
+                <div class="modal-body p-4">
+                    <div class="alert alert-info border-0 rounded-3 small mb-3">
+                        <i class="bi bi-info-circle-fill me-1"></i>
+                        <strong>Nghiệp vụ:</strong> Hóa đơn <strong>#HD${order.maHoaDon}</strong> vẫn giữ nguyên danh sách món riêng, nhưng số tiền cần thu sẽ được chuyển sang Hóa đơn đích để thanh toán chung 1 lần.
+                    </div>
+
+                    <div class="mb-3 p-3 rounded-3 border" style="background-color: var(--bg-canvas, #f8f6f2);">
+                        <div class="d-flex justify-content-between small text-muted mb-1">
+                            <span>Hóa đơn chuyển (Bill này):</span>
+                            <strong class="text-dark">#HD${order.maHoaDon} (${order.table != null ? order.table.tenBan : 'Mang về'})</strong>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="small text-muted">Số tiền hiện có trên bill:</span>
+                            <span class="fs-5 fw-bold" style="color: var(--primary-color, #183529);">
+                                <fmt:formatNumber value="${order.tongTien}" type="currency" currencySymbol="đ" maxFractionDigits="0" />
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="transferTargetOrderId" class="form-label fw-bold text-dark small">
+                            Chọn Hóa đơn đích (Bill nhận thanh toán chung) <span class="text-danger">*</span>:
+                        </label>
+                        <c:choose>
+                            <c:when test="${not empty otherActiveOrders}">
+                                <select class="form-select" id="transferTargetOrderId" name="targetOrderId" required>
+                                    <option value="" disabled selected>-- Chọn hóa đơn muốn chuyển tiền sang --</option>
+                                    <c:forEach var="ao" items="${otherActiveOrders}">
+                                        <option value="${ao.maHoaDon}">
+                                            #HD${ao.maHoaDon} - ${ao.table != null ? ao.table.tenBan : 'Mang về'} (Đang có: <fmt:formatNumber value="${ao.tongTien}" type="currency" currencySymbol="đ" maxFractionDigits="0" />) - ${ao.customer != null ? ao.customer.hoTen : 'Khách vãng lai'}
+                                        </option>
+                                    </c:forEach>
+                                </select>
+                            </c:when>
+                            <c:otherwise>
+                                <div class="text-danger small p-2 bg-danger-subtle rounded-3 border border-danger-subtle">
+                                    <i class="bi bi-exclamation-circle me-1"></i>Hiện không có hóa đơn nào khác đang mở để chuyển tiền sang!
+                                </div>
+                            </c:otherwise>
+                        </c:choose>
+                    </div>
+
+                    <fmt:formatNumber value="${order.tongTien}" pattern="0" maxFractionDigits="0" groupingUsed="false" var="rawTransferMax" />
+                    <div class="mb-1">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label for="transferAmountInput" class="form-label fw-bold text-dark small mb-0">Số tiền muốn chuyển (VNĐ):</label>
+                            <button type="button" class="btn btn-link btn-sm p-0 fw-semibold text-decoration-none"
+                                    onclick="document.getElementById('transferAmountInput').value='${rawTransferMax}';">
+                                Chuyển toàn bộ (${rawTransferMax}đ)
+                            </button>
+                        </div>
+                        <input type="number" class="form-control" id="transferAmountInput" name="amount" value="${rawTransferMax}" min="1" max="${rawTransferMax}" required>
+                        <small class="text-muted" style="font-size: 11px;">Nếu chuyển toàn bộ, bill này sẽ tự động chuyển sang trạng thái Đã thanh toán.</small>
+                    </div>
+                </div>
+
+                <div class="modal-footer bg-light border-0 py-3">
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-3 rounded-pill" data-bs-dismiss="modal">Hủy bỏ</button>
+                    <c:if test="${not empty otherActiveOrders}">
+                        <button type="submit" class="btn btn-sm btn-warning px-4 rounded-pill fw-bold shadow-sm">
+                            <i class="bi bi-check2-circle me-1"></i> Xác Nhận Chuyển Tiền
+                        </button>
+                    </c:if>
                 </div>
             </form>
         </div>

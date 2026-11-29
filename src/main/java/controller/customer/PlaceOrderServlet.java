@@ -55,7 +55,6 @@ public class PlaceOrderServlet extends HttpServlet {
         String orderType = request.getParameter("orderType"); // "TaiCho" hoặc "MangVe"
         String usePointsStr = request.getParameter("usePoints"); // Số điểm khách muốn sử dụng
         String paymentMethod = request.getParameter("paymentMethod"); // "TienMat" hoặc "Online"
-        String onlinePaymentToken = request.getParameter("onlinePaymentToken");
 
         boolean isQrMode = "qr".equalsIgnoreCase(orderChannel)
                 && "qr".equals(session.getAttribute("menuMode"));
@@ -248,43 +247,19 @@ public class PlaceOrderServlet extends HttpServlet {
                 orderNote = orderNote.isEmpty() ? discountNote : orderNote + " " + discountNote;
             }
 
-            // 7b. Xác thực phương thức thanh toán (Online phải thanh toán trước mới được gửi đơn; Tiền mặt thu khi nhận/đem nước)
-            boolean isOnlinePayment = "Online".equalsIgnoreCase(paymentMethod);
-            if (isOnlinePayment) {
-                Object sessTokenObj = session.getAttribute(OnlinePaymentServlet.SESS_PAYMENT_TOKEN);
-                Object sessAmountObj = session.getAttribute(OnlinePaymentServlet.SESS_PAYMENT_AMOUNT);
-                Object sessTxObj = session.getAttribute(OnlinePaymentServlet.SESS_PAYMENT_TX);
-
-                boolean tokenValid = (sessTokenObj instanceof String)
-                        && onlinePaymentToken != null
-                        && !onlinePaymentToken.trim().isEmpty()
-                        && ((String) sessTokenObj).equals(onlinePaymentToken.trim());
-                boolean amountValid = (sessAmountObj instanceof Number)
-                        && Math.abs(((Number) sessAmountObj).doubleValue() - finalTotal) <= 1.0;
-
-                if (!tokenValid || !amountValid) {
-                    session.setAttribute("orderError", "Đơn thanh toán Online chỉ được gửi sau khi bạn hoàn tất thanh toán!");
-                    response.sendRedirect(redirectMenuUrl);
-                    return;
-                }
-
-                String txCode = sessTxObj != null ? String.valueOf(sessTxObj) : "ONLINE";
-                session.removeAttribute(OnlinePaymentServlet.SESS_PAYMENT_TOKEN);
-                session.removeAttribute(OnlinePaymentServlet.SESS_PAYMENT_AMOUNT);
-                session.removeAttribute(OnlinePaymentServlet.SESS_PAYMENT_TX);
-
-                order.setPhuongThucThanhToan("Online");
-                order.setTrangThaiThanhToan("DaThanhToanOnline");
-                String payNote = "[TT Online - Đã thanh toán | Mã GD: " + txCode + "]";
-                orderNote = orderNote.isEmpty() ? payNote : orderNote + " " + payNote;
-            } else {
-                order.setPhuongThucThanhToan("TienMat");
-                order.setTrangThaiThanhToan("ChuaThanhToan");
-                String payNote = "MangVe".equals(finalOrderType)
-                        ? "[TT Tiền mặt - Thanh toán khi nhận]"
-                        : "[TT Tiền mặt - Thu khi đem nước]";
-                orderNote = orderNote.isEmpty() ? payNote : orderNote + " " + payNote;
+            // 7b. Khóa tuyệt đối bypass Thanh toán Online trực tiếp (Đơn Online chỉ được tạo tự động khi Webhook ngân hàng xác nhận)
+            if ("Online".equalsIgnoreCase(paymentMethod)) {
+                session.setAttribute("orderError", "Đơn thanh toán Online chỉ được hệ thống tự động chuyển sang nhân viên sau khi ngân hàng xác nhận đã nhận tiền!");
+                response.sendRedirect(redirectMenuUrl);
+                return;
             }
+
+            order.setPhuongThucThanhToan("TienMat");
+            order.setTrangThaiThanhToan("ChuaThanhToan");
+            String payNote = "MangVe".equals(finalOrderType)
+                    ? "[TT Tiền mặt - Thanh toán khi nhận]"
+                    : "[TT Tiền mặt - Thu khi đem nước]";
+            orderNote = orderNote.isEmpty() ? payNote : orderNote + " " + payNote;
 
             if (orderNote.length() > 255) {
                 orderNote = orderNote.substring(0, 252) + "...";
@@ -294,9 +269,56 @@ public class PlaceOrderServlet extends HttpServlet {
             order.setOrderDetails(details);
             order.setTongTien(finalTotal);
 
-            // 8. Lưu hóa đơn vào cơ sở dữ liệu
-            orderDao.create(order);
-            
+            // 8. Tự động gộp đơn nếu khách ngồi tại bàn QR đặt thêm hoặc đặt Mang về (chỉ gộp đơn Tiền mặt chưa thanh toán)
+            Integer mergeTableId = null;
+            if (isQrMode) {
+                if (selectedTable != null) {
+                    mergeTableId = selectedTable.getMaBan();
+                } else {
+                    mergeTableId = parseIntSafe(request.getParameter("tableId"));
+                    if (mergeTableId == null && session.getAttribute("sessionTableId") != null) {
+                        mergeTableId = parseIntSafe(String.valueOf(session.getAttribute("sessionTableId")));
+                    }
+                }
+            }
+
+            int finalOrderId;
+            boolean isMerged = false;
+            if (mergeTableId != null) {
+                Order existingActive = orderDao.findActiveOrderByTable(mergeTableId);
+                if (existingActive != null && !"DaThanhToanOnline".equals(existingActive.getTrangThaiThanhToan())) {
+                    String extraNote = "";
+                    if (note != null && !note.trim().isEmpty()) {
+                        extraNote = note.trim();
+                    }
+                    if (usedPoints > 0) {
+                        String dNote = "[Dùng " + usedPoints + "đ giảm " + (int) discountAmount + "đ]";
+                        extraNote = extraNote.isEmpty() ? dNote : (extraNote + " " + dNote);
+                    }
+                    boolean mergedOk = orderDao.mergeIntoActiveOrder(
+                            existingActive.getMaHoaDon(),
+                            details,
+                            finalTotal,
+                            "MangVe".equalsIgnoreCase(finalOrderType),
+                            customer,
+                            extraNote
+                    );
+                    if (mergedOk) {
+                        isMerged = true;
+                        finalOrderId = existingActive.getMaHoaDon();
+                    } else {
+                        orderDao.create(order);
+                        finalOrderId = order.getMaHoaDon();
+                    }
+                } else {
+                    orderDao.create(order);
+                    finalOrderId = order.getMaHoaDon();
+                }
+            } else {
+                orderDao.create(order);
+                finalOrderId = order.getMaHoaDon();
+            }
+
             // Cập nhật điểm tích lũy: Trừ điểm sử dụng + Cộng điểm từ hóa đơn mới (10,000đ = 1 điểm)
             // Cột TongDiemTichLuy chỉ cộng điểm mới kiếm được, KHÔNG trừ khi dùng điểm
             int remainingPoints = Math.max(0, customer.getDiemTichLuy() - usedPoints);
@@ -326,7 +348,7 @@ public class PlaceOrderServlet extends HttpServlet {
 
             // Xóa thông tin giỏ hàng ở Client (sẽ do JS xử lý sau khi chuyển sang thành công)
             // Chuyển hướng sang trang đặt món thành công (trong thư mục customer)
-            response.sendRedirect(request.getContextPath() + "/customer/order-success.jsp?orderId=" + order.getMaHoaDon());
+            response.sendRedirect(request.getContextPath() + "/customer/order-success.jsp?orderId=" + finalOrderId + (isMerged ? "&merged=true" : ""));
 
         } catch (Exception ex) {
             LOGGER.log(Level.SEVERE, "Lỗi xử lý đặt món /place-order", ex);

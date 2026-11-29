@@ -1,6 +1,7 @@
 package listener;
 
 import dao.ChatDao;
+import dao.OnlinePaymentDao;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.annotation.WebListener;
@@ -23,6 +24,12 @@ public class ChatSchemaListener implements ServletContextListener {
             LOGGER.info("[ChatSchemaListener] Đã kiểm tra sẵn sàng bảng PhienChat & TinNhanChat.");
         } catch (Throwable t) {
             LOGGER.log(Level.WARNING, "[ChatSchemaListener] Chưa thể kiểm tra schema chat lúc khởi động, sẽ thử lại khi có request.", t);
+        }
+        try {
+            OnlinePaymentDao.ensureSchema();
+            LOGGER.info("[ChatSchemaListener] Đã kiểm tra sẵn sàng bảng GiaoDichThanhToan.");
+        } catch (Throwable t) {
+            LOGGER.log(Level.WARNING, "[ChatSchemaListener] Chưa thể kiểm tra schema thanh toán Online lúc khởi động, sẽ thử lại khi có request.", t);
         }
     }
 

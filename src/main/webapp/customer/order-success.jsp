@@ -242,6 +242,19 @@
                             pageContext.setAttribute("custPoints", custPoints);
                         %>
                         
+                        <c:if test="${param.merged == 'true'}">
+                            <div class="alert alert-success border-0 rounded-4 py-2 px-3 mb-3 small fw-semibold d-flex align-items-start gap-2">
+                                <i class="bi bi-layers-fill fs-5 flex-shrink-0 text-success"></i>
+                                <span>Đơn gọi thêm / mang về của quý khách đã được tự động gộp vào <strong>Hóa đơn #HD${order.maHoaDon}</strong> hiện tại của bàn để thanh toán chung 1 lần.</span>
+                            </div>
+                        </c:if>
+                        <c:if test="${order.phuongThucThanhToan == 'Online' && order.trangThaiThanhToan == 'DaThanhToanOnline'}">
+                            <div class="alert alert-success border-0 rounded-4 py-2 px-3 mb-3 small fw-semibold d-flex align-items-start gap-2">
+                                <i class="bi bi-bank2 fs-5 flex-shrink-0 text-success"></i>
+                                <span>Ngân hàng đã xác nhận thanh toán Online thành công — Đơn hàng <strong>#HD${order.maHoaDon}</strong> đã tự động chuyển sang bộ phận nhân viên &amp; pha chế!</span>
+                            </div>
+                        </c:if>
+
                         <div class="receipt-row">
                             <span class="receipt-label">Mã hóa đơn:</span>
                             <span class="receipt-value text-success">HD${order.maHoaDon}</span>
@@ -315,6 +328,9 @@
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <div style="max-width: 70%;">
                                         <span class="fw-semibold" style="color: var(--text-main);">${detail.drink.tenSanPham}</span>
+                                        <c:if test="${not empty detail.ghiChu}">
+                                            <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill ms-1" style="font-size: 0.7rem;"><c:out value="${detail.ghiChu}" /></span>
+                                        </c:if>
                                         <span class="text-muted small d-block">${detail.soLuong} x <fmt:formatNumber value="${detail.donGia}" type="currency" currencySymbol="đ" maxFractionDigits="0"/></span>
                                     </div>
                                     <span class="fw-bold text-success">
@@ -370,6 +386,8 @@
             try {
                 sessionStorage.removeItem("coffee_cart");
                 sessionStorage.removeItem("coffee_cart_table_id");
+                sessionStorage.removeItem("coffee_online_idempotency_key");
+                sessionStorage.removeItem("coffee_online_cart_sig");
                 localStorage.removeItem("coffee_cart");
                 localStorage.removeItem("coffee_cart_table_id");
                 localStorage.removeItem("coffee_table_id");

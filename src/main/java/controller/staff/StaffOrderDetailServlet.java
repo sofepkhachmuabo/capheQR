@@ -14,14 +14,19 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Servlet xử lý chi tiết đơn hàng dành riêng cho nhân viên.
- * Cho phép xem chi tiết, xác nhận thanh toán hoặc hủy đơn hàng.
+ * Cho phép xem chi tiết, xác nhận thanh toán, chuyển tiền sang bill khác hoặc hủy đơn hàng.
  */
 @WebServlet("/staff/orders/detail")
 public class StaffOrderDetailServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
+    private static final Logger LOGGER = Logger.getLogger(StaffOrderDetailServlet.class.getName());
 
     private OrderDao orderDao;
     private UserDao userDao;
@@ -50,6 +55,21 @@ public class StaffOrderDetailServlet extends HttpServlet {
 
             if (order != null) {
                 request.setAttribute("order", order);
+
+                // Lấy danh sách các hóa đơn đang mở khác để phục vụ chuyển tiền thanh toán chung
+                List<Order> activeList = orderDao.findActiveOrders(0, 100);
+                List<Order> otherActiveOrders = new ArrayList<>();
+                if (activeList != null) {
+                    for (Order ao : activeList) {
+                        if (ao.getMaHoaDon() != order.getMaHoaDon()
+                                && !"DaHuy".equals(ao.getTrangThai())
+                                && !"DaThanhToan".equals(ao.getTrangThai())) {
+                            otherActiveOrders.add(ao);
+                        }
+                    }
+                }
+                request.setAttribute("otherActiveOrders", otherActiveOrders);
+
                 request.getRequestDispatcher("/staff/order-detail.jsp").forward(request, response);
             } else {
                 HttpSession session = request.getSession();
@@ -68,6 +88,41 @@ public class StaffOrderDetailServlet extends HttpServlet {
         
         request.setCharacterEncoding("UTF-8");
         HttpSession session = request.getSession();
+
+        String action = request.getParameter("action");
+        if ("transfer-payment".equals(action)) {
+            String sourceIdStr = request.getParameter("sourceOrderId");
+            String targetIdStr = request.getParameter("targetOrderId");
+            String amountStr = request.getParameter("amount");
+
+            int sourceId = 0;
+            try {
+                sourceId = Integer.parseInt(sourceIdStr != null ? sourceIdStr.trim() : "0");
+                int targetId = Integer.parseInt(targetIdStr != null ? targetIdStr.trim() : "0");
+                double amount = Double.parseDouble(amountStr != null ? amountStr.trim().replace(",", "") : "0");
+
+                String staffInfo = (String) session.getAttribute("staffName");
+                if (staffInfo == null) staffInfo = (String) session.getAttribute("adminName");
+                if (staffInfo == null) staffInfo = "Nhân viên";
+
+                boolean ok = orderDao.transferBillPayment(sourceId, targetId, amount, staffInfo);
+                if (ok) {
+                    session.setAttribute("orderSuccess", "Đã chuyển thành công " + String.format("%,.0f", amount)
+                            + "đ sang hóa đơn #HD" + targetId + " để thanh toán chung (giữ nguyên hóa đơn riêng)!");
+                } else {
+                    session.setAttribute("orderError", "Chuyển tiền thất bại. Vui lòng kiểm tra số tiền hoặc trạng thái của hai hóa đơn!");
+                }
+            } catch (Exception ex) {
+                LOGGER.log(Level.WARNING, "Lỗi xử lý chuyển tiền thanh toán giữa các bill", ex);
+                session.setAttribute("orderError", "Số tiền hoặc hóa đơn chuyển thanh toán không hợp lệ.");
+            }
+            if (sourceId > 0) {
+                response.sendRedirect(request.getContextPath() + "/staff/orders/detail?id=" + sourceId);
+            } else {
+                response.sendRedirect(request.getContextPath() + "/staff/orders");
+            }
+            return;
+        }
 
         String idStr = request.getParameter("id");
         String status = request.getParameter("status");

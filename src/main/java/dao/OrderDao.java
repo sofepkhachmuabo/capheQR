@@ -1,8 +1,11 @@
 package dao;
 
+import entity.Customer;
 import entity.Order;
+import entity.OrderDetail;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import utils.JpaUtils;
 import java.util.ArrayList;
@@ -468,6 +471,197 @@ public class OrderDao {
             stats.pendingCount = res[4] != null ? ((Number) res[4]).longValue() : 0L;
 
             return stats;
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * Tìm đơn hàng đang hoạt động (chưa thanh toán & chưa hủy) gần nhất tại một bàn để phục vụ gộp đơn.
+     */
+    public Order findActiveOrderByTable(int maBan) {
+        if (maBan <= 0) return null;
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            String jpql = "SELECT DISTINCT o FROM Order o " +
+                          "LEFT JOIN FETCH o.table " +
+                          "LEFT JOIN FETCH o.customer " +
+                          "LEFT JOIN FETCH o.user " +
+                          "WHERE o.table.maBan = :maBan " +
+                          "AND o.trangThai NOT IN ('DaThanhToan', 'DaHuy') " +
+                          "ORDER BY o.ngayTao DESC, o.maHoaDon DESC";
+            TypedQuery<Order> query = em.createQuery(jpql, Order.class);
+            query.setParameter("maBan", maBan);
+            query.setMaxResults(1);
+            List<Order> list = query.getResultList();
+            if (list.isEmpty()) return null;
+            fetchDetailsForOrders(em, list);
+            return list.get(0);
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Lỗi tìm đơn hàng đang mở theo bàn " + maBan, e);
+            return null;
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * Gộp món đặt thêm / mang về vào hóa đơn chưa thanh toán hiện có của bàn (Transaction + Row Lock + giới hạn GhiChu <= 255).
+     */
+    public boolean mergeIntoActiveOrder(
+            int existingOrderId,
+            List<OrderDetail> newDetails,
+            double addedTotal,
+            boolean isTakeawayAddition,
+            Customer fallbackCustomer,
+            String extraNote) {
+        if (existingOrderId <= 0 || newDetails == null || newDetails.isEmpty() || !Double.isFinite(addedTotal) || addedTotal < 0) {
+            return false;
+        }
+        EntityManager em = JpaUtils.getEntityManager();
+        EntityTransaction tx = em.getTransaction();
+        try {
+            tx.begin();
+            Order existing = em.find(Order.class, existingOrderId, LockModeType.PESSIMISTIC_WRITE);
+            if (existing == null) {
+                tx.rollback();
+                return false;
+            }
+            String st = existing.getTrangThai();
+            if ("DaThanhToan".equals(st) || "DaHuy".equals(st) || "DaThanhToanOnline".equals(existing.getTrangThaiThanhToan())) {
+                tx.rollback();
+                return false;
+            }
+
+            List<OrderDetail> currentDetails = existing.getOrderDetails();
+            if (currentDetails == null) {
+                currentDetails = new ArrayList<>();
+                existing.setOrderDetails(currentDetails);
+            }
+
+            for (OrderDetail d : newDetails) {
+                OrderDetail cloned = new OrderDetail();
+                cloned.setDrink(d.getDrink());
+                cloned.setSoLuong(d.getSoLuong());
+                cloned.setDonGia(d.getDonGia());
+                String dNote = d.getGhiChu() != null ? d.getGhiChu().trim() : "";
+                if (isTakeawayAddition) {
+                    dNote = dNote.isEmpty() ? "[Mang về]" : "[Mang về] " + dNote;
+                }
+                if (dNote.length() > 255) {
+                    dNote = dNote.substring(0, 252) + "...";
+                }
+                cloned.setGhiChu(dNote);
+                cloned.setOrder(existing);
+                currentDetails.add(cloned);
+            }
+
+            existing.setTongTien(Math.max(0.0, existing.getTongTien() + addedTotal));
+
+            StringBuilder noteBuilder = new StringBuilder(existing.getGhiChu() != null ? existing.getGhiChu().trim() : "");
+            String mergeTag = "[Gộp thêm " + (isTakeawayAddition ? "món mang về: +" : "món: +") + String.format("%,.0f", addedTotal) + "đ]";
+            if (noteBuilder.length() > 0) noteBuilder.append(" ");
+            noteBuilder.append(mergeTag);
+            if (extraNote != null && !extraNote.trim().isEmpty()) {
+                noteBuilder.append(" ").append(extraNote.trim());
+            }
+            String finalNote = noteBuilder.toString();
+            if (finalNote.length() > 255) {
+                finalNote = finalNote.substring(0, 252) + "...";
+            }
+            existing.setGhiChu(finalNote);
+
+            if (existing.getCustomer() == null && fallbackCustomer != null) {
+                Customer managedCust = em.find(Customer.class, fallbackCustomer.getMaKhachHang());
+                if (managedCust != null) {
+                    existing.setCustomer(managedCust);
+                }
+            }
+
+            em.merge(existing);
+            tx.commit();
+            return true;
+        } catch (Exception e) {
+            if (tx != null && tx.isActive()) tx.rollback();
+            LOGGER.log(Level.SEVERE, "Lỗi gộp đơn vào hóa đơn #" + existingOrderId, e);
+            return false;
+        } finally {
+            em.close();
+        }
+    }
+
+    /**
+     * Chuyển số tiền cần thanh toán từ hóa đơn nguồn sang hóa đơn đích (khóa PESSIMISTIC_WRITE chống race/deadlock, cắt GhiChu <= 255).
+     */
+    public boolean transferBillPayment(int sourceOrderId, int targetOrderId, double amount, String staffInfo) {
+        if (sourceOrderId <= 0 || targetOrderId <= 0 || sourceOrderId == targetOrderId || !Double.isFinite(amount) || amount <= 0) {
+            return false;
+        }
+        EntityManager em = JpaUtils.getEntityManager();
+        EntityTransaction tx = em.getTransaction();
+        try {
+            tx.begin();
+            int firstId = Math.min(sourceOrderId, targetOrderId);
+            int secondId = Math.max(sourceOrderId, targetOrderId);
+            Order firstLocked = em.find(Order.class, firstId, LockModeType.PESSIMISTIC_WRITE);
+            Order secondLocked = em.find(Order.class, secondId, LockModeType.PESSIMISTIC_WRITE);
+
+            Order source = (sourceOrderId == firstId) ? firstLocked : secondLocked;
+            Order target = (targetOrderId == firstId) ? firstLocked : secondLocked;
+
+            if (source == null || target == null) {
+                tx.rollback();
+                return false;
+            }
+            if ("DaHuy".equals(source.getTrangThai()) || "DaThanhToan".equals(source.getTrangThai())
+                    || "DaHuy".equals(target.getTrangThai()) || "DaThanhToan".equals(target.getTrangThai())) {
+                tx.rollback();
+                return false;
+            }
+
+            double transferAmt = Math.min(Math.round(amount), source.getTongTien());
+            if (transferAmt <= 0) {
+                tx.rollback();
+                return false;
+            }
+
+            double sourceRemaining = source.getTongTien() - transferAmt;
+            String staffNote = (staffInfo != null && !staffInfo.trim().isEmpty()) ? " bởi " + staffInfo.trim() : "";
+            String transferAmtStr = String.format("%,.0f", transferAmt) + "đ";
+
+            String srcNoteBase = source.getGhiChu() != null ? source.getGhiChu().trim() : "";
+            String srcTag;
+            if (sourceRemaining <= 0.01) {
+                source.setTongTien(0.0);
+                source.setTrangThai("DaThanhToan");
+                srcTag = "[Chuyển " + transferAmtStr + " sang #HD" + targetOrderId + staffNote + "]";
+            } else {
+                source.setTongTien(sourceRemaining);
+                srcTag = "[Chuyển bớt " + transferAmtStr + " sang #HD" + targetOrderId + staffNote + "]";
+            }
+            String updatedSrcNote = srcNoteBase.isEmpty() ? srcTag : (srcNoteBase + " " + srcTag);
+            if (updatedSrcNote.length() > 255) {
+                updatedSrcNote = updatedSrcNote.substring(0, 252) + "...";
+            }
+            source.setGhiChu(updatedSrcNote);
+
+            target.setTongTien(target.getTongTien() + transferAmt);
+            String tgtNoteBase = target.getGhiChu() != null ? target.getGhiChu().trim() : "";
+            String tgtTag = "[Nhận TT " + transferAmtStr + " từ #HD" + sourceOrderId + staffNote + "]";
+            String updatedTgtNote = tgtNoteBase.isEmpty() ? tgtTag : (tgtNoteBase + " " + tgtTag);
+            if (updatedTgtNote.length() > 255) {
+                updatedTgtNote = updatedTgtNote.substring(0, 252) + "...";
+            }
+            target.setGhiChu(updatedTgtNote);
+
+            em.merge(source);
+            em.merge(target);
+            tx.commit();
+            return true;
+        } catch (Exception e) {
+            if (tx != null && tx.isActive()) tx.rollback();
+            LOGGER.log(Level.SEVERE, "Lỗi chuyển tiền từ hóa đơn #" + sourceOrderId + " sang #" + targetOrderId, e);
+            return false;
         } finally {
             em.close();
         }

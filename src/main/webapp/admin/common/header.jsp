@@ -27,8 +27,9 @@
 
 <c:set var="isInvoices" value="${currentPath == '/admin/invoices'}" />
 <c:set var="isRevenue" value="${currentPath == '/admin/revenue'}" />
+<c:set var="isEmployeeRevenue" value="${currentPath == '/admin/employee-revenue'}" />
 <c:set var="isChat" value="${currentPath == '/admin/chat'}" />
-<c:set var="isFinanceGroup" value="${isInvoices || isRevenue}" />
+<c:set var="isFinanceGroup" value="${isInvoices || isRevenue || isEmployeeRevenue}" />
 
 <c:set var="openDrinks" value="${isDrinksGroup}" />
 <c:set var="openTables" value="${isTablesGroup}" />
@@ -270,6 +271,10 @@
                     <li>
                         <a href="${pageContext.request.contextPath}/admin/revenue"
                            class="nav-sublink ${isRevenue ? 'is-active' : ''}">Thống kê doanh thu</a>
+                    </li>
+                    <li>
+                        <a href="${pageContext.request.contextPath}/admin/employee-revenue"
+                           class="nav-sublink ${isEmployeeRevenue ? 'is-active' : ''}">Doanh thu theo nhân viên</a>
                     </li>
                 </ul>
             </li>
