@@ -508,6 +508,14 @@
             } catch (e) {}
         }
 
+        function clearChatToken() {
+            try {
+                sessionStorage.removeItem('coffee_chat_token');
+            } catch (e) {}
+            hasExistingThread = false;
+            lastChatMsgId = 0;
+        }
+
         function readContext() {
             const tableEl = document.getElementById('tableId');
             const nameEl = document.getElementById('customerName');
@@ -677,15 +685,24 @@
 
         function pollCustomerChat() {
             const token = getChatToken();
+            if (!token) {
+                updateUnreadBadge(0);
+                return;
+            }
             const params = new URLSearchParams();
             params.set('action', 'poll');
             params.set('afterId', String(lastChatMsgId));
             if (chatOpen) params.set('markRead', 'true');
-            if (token) params.set('token', token);
+            params.set('token', token);
 
             fetch(CHAT_API_URL + '?' + params.toString())
-                .then(res => res.json())
-                .then(data => {
+                .then(res => res.json().catch(() => null).then(data => ({ status: res.status, data })))
+                .then(({ status, data }) => {
+                    if (status === 403 || (data && data.resetRequired === true)) {
+                        clearChatToken();
+                        updateUnreadBadge(0);
+                        return;
+                    }
                     if (!data) return;
                     if (data.token) setChatToken(data.token);
                     if (data.exists) hasExistingThread = true;
@@ -813,44 +830,53 @@
             isSending = true;
             if (sendBtn) sendBtn.disabled = true;
 
-            const ctx = readContext();
-            const body = new URLSearchParams();
-            body.set('action', 'send');
-            body.set('message', message);
-            if (getChatToken()) body.set('token', getChatToken());
-            if (ctx.clearTable) {
-                body.set('clearTable', 'true');
-            } else if (ctx.tableId) {
-                body.set('tableId', ctx.tableId);
-            }
-            if (ctx.customerName) body.set('customerName', ctx.customerName);
-            if (ctx.customerPhone) body.set('customerPhone', ctx.customerPhone);
-            if (selectedDishName) body.set('dishName', selectedDishName);
+            function sendAttempt(retriedAfterReset) {
+                const ctx = readContext();
+                const currentToken = getChatToken();
+                const body = new URLSearchParams();
+                body.set('action', 'send');
+                body.set('message', message);
+                if (currentToken) body.set('token', currentToken);
+                if (ctx.clearTable) {
+                    body.set('clearTable', 'true');
+                } else if (ctx.tableId) {
+                    body.set('tableId', ctx.tableId);
+                }
+                if (ctx.customerName) body.set('customerName', ctx.customerName);
+                if (ctx.customerPhone) body.set('customerPhone', ctx.customerPhone);
+                if (selectedDishName) body.set('dishName', selectedDishName);
 
-            fetch(CHAT_API_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                body: body.toString()
-            })
-                .then(res => res.json())
-                .then(data => {
-                    if (data && data.success && data.message) {
-                        if (data.token) setChatToken(data.token);
-                        hasExistingThread = true;
-                        appendMessageElement(data.message);
-                        if (data.message.id > lastChatMsgId) {
-                            lastChatMsgId = data.message.id;
-                        }
-                        input.value = '';
-                        input.style.height = 'auto';
-                        window.clearSelectedChatDish();
-                        updateContextBadge();
-                        // Nạp ngay tin nhắn tự động tiếp nhận (nếu có)
-                        setTimeout(pollCustomerChat, 200);
-                    } else {
-                        alert((data && data.error) ? data.error : 'Không thể gửi tin nhắn lúc này.');
-                    }
+                return fetch(CHAT_API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                    body: body.toString()
                 })
+                    .then(res => res.json().catch(() => null).then(data => ({ status: res.status, data })))
+                    .then(({ status, data }) => {
+                        if (status === 403 && data && data.resetRequired === true && !retriedAfterReset && currentToken) {
+                            clearChatToken();
+                            return sendAttempt(true);
+                        }
+                        if (data && data.success && data.message) {
+                            if (data.token) setChatToken(data.token);
+                            hasExistingThread = true;
+                            appendMessageElement(data.message);
+                            if (data.message.id > lastChatMsgId) {
+                                lastChatMsgId = data.message.id;
+                            }
+                            input.value = '';
+                            input.style.height = 'auto';
+                            window.clearSelectedChatDish();
+                            updateContextBadge();
+                            // Nạp ngay tin nhắn tự động tiếp nhận (nếu có)
+                            setTimeout(pollCustomerChat, 200);
+                        } else {
+                            alert((data && data.error) ? data.error : 'Không thể gửi tin nhắn lúc này.');
+                        }
+                    });
+            }
+
+            sendAttempt(false)
                 .catch(() => {
                     alert('Kết nối mạng gián đoạn. Vui lòng thử lại.');
                 })
@@ -864,22 +890,30 @@
         };
 
         document.addEventListener('DOMContentLoaded', function () {
-            // Chỉ reset phiên chat nếu khách chuyển sang một số bàn khác với bàn đã lưu trước đó
-            const savedChatTableId = sessionStorage.getItem('coffee_chat_table_id') || '';
+            // Cô lập phiên chat theo ngữ cảnh (qr:<maBan> hoặc online) trong cùng tab trình duyệt
+            let savedChatScope = '';
+            try {
+                savedChatScope = sessionStorage.getItem('coffee_chat_scope') || '';
+            } catch (e) {}
             const currentTableEl = document.getElementById('tableId');
             const currentTableVal = currentTableEl ? currentTableEl.value : SESSION_TABLE_FALLBACK;
+            const currentScope = currentTableVal ? ('qr:' + currentTableVal) : 'online';
 
-            if (currentTableVal && savedChatTableId && currentTableVal !== savedChatTableId) {
-                sessionStorage.removeItem('coffee_chat_token');
-                fetch(CHAT_API_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                    body: 'action=reset'
-                }).catch(() => {});
+            let resetPromise = Promise.resolve();
+            if (savedChatScope && savedChatScope !== currentScope) {
+                const oldToken = getChatToken();
+                clearChatToken();
+                if (oldToken) {
+                    resetPromise = fetch(CHAT_API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                        body: 'action=reset&token=' + encodeURIComponent(oldToken)
+                    }).catch(() => {});
+                }
             }
-            if (currentTableVal) {
-                sessionStorage.setItem('coffee_chat_table_id', currentTableVal);
-            }
+            try {
+                sessionStorage.setItem('coffee_chat_scope', currentScope);
+            } catch (e) {}
 
             updateContextBadge();
 
@@ -906,8 +940,12 @@
                 });
             }
 
-            pollCustomerChat();
-            schedulePolling();
+            resetPromise.finally(() => {
+                if (getChatToken()) {
+                    pollCustomerChat();
+                }
+                schedulePolling();
+            });
         });
     })();
 </script>

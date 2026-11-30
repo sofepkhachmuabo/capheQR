@@ -40,32 +40,15 @@ public class CartServlet extends HttpServlet {
             }
         }
 
-        Table matchedTable = null;
-        if (isNotBlank(tableParam)) {
-            tableParam = tableParam.trim();
-            try {
-                int tableId = Integer.parseInt(tableParam);
-                matchedTable = tableDao.findById(tableId);
-            } catch (NumberFormatException e) {
-                matchedTable = tableDao.findByQR(tableParam);
-                if (matchedTable == null) {
-                    matchedTable = tableDao.findByTenBan(tableParam);
-                }
-            }
-        }
+        Table matchedTable = tableDao.resolve(tableParam);
 
         // Xóa cookie khách hàng cũ nếu có
-        Cookie[] allCookies = request.getCookies();
         String cookiePath = request.getContextPath().isEmpty() ? "/" : request.getContextPath();
-        if (allCookies != null) {
-            for (Cookie c : allCookies) {
-                if ("coffee_cust_name".equals(c.getName()) || "coffee_cust_phone".equals(c.getName())) {
-                    Cookie cleanCookie = new Cookie(c.getName(), "");
-                    cleanCookie.setMaxAge(0);
-                    cleanCookie.setPath(cookiePath);
-                    response.addCookie(cleanCookie);
-                }
-            }
+        for (String name : new String[]{"coffee_cust_name", "coffee_cust_phone"}) {
+            Cookie cleanCookie = new Cookie(name, "");
+            cleanCookie.setMaxAge(0);
+            cleanCookie.setPath(cookiePath);
+            response.addCookie(cleanCookie);
         }
 
         if (matchedTable != null) {

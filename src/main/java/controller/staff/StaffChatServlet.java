@@ -40,15 +40,15 @@ public class StaffChatServlet extends HttpServlet {
         String action = request.getParameter("action");
 
         if ("sessions".equalsIgnoreCase(action)) {
-            response.setContentType("application/json;charset=UTF-8");
-            response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            prepareJson(response);
 
             String status = request.getParameter("status");
             String channel = request.getParameter("channel");
             String keyword = request.getParameter("q");
             List<ChatSession> sessions = chatDao.listSessionsForStaff(status, channel, keyword, 60);
-            int totalUnread = chatDao.countTotalUnreadForStaff();
-            int openCount = chatDao.countOpenSessions();
+            int[] summary = chatDao.getPollSummary();
+            int totalUnread = summary[1];
+            int openCount = summary[2];
 
             StringBuilder json = new StringBuilder();
             json.append("{");
@@ -61,8 +61,7 @@ public class StaffChatServlet extends HttpServlet {
         }
 
         if ("messages".equalsIgnoreCase(action)) {
-            response.setContentType("application/json;charset=UTF-8");
-            response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            prepareJson(response);
 
             int sessionId = parseIntSafe(request.getParameter("sessionId"), 0);
             int afterId = parseIntSafe(request.getParameter("afterId"), 0);
@@ -70,8 +69,7 @@ public class StaffChatServlet extends HttpServlet {
 
             ChatSession chatSession = sessionId > 0 ? chatDao.findSessionById(sessionId) : null;
             if (chatSession == null) {
-                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                response.getWriter().write("{\"error\":\"Không tìm thấy phiên trò chuyện.\"}");
+                writeError(response, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy phiên trò chuyện.");
                 return;
             }
 
@@ -110,14 +108,12 @@ public class StaffChatServlet extends HttpServlet {
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
         request.setCharacterEncoding("UTF-8");
-        response.setContentType("application/json;charset=UTF-8");
-        response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        prepareJson(response);
 
         String action = request.getParameter("action");
         int sessionId = parseIntSafe(request.getParameter("sessionId"), 0);
         if (sessionId <= 0) {
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            response.getWriter().write("{\"success\":false,\"error\":\"Thiếu mã phiên trò chuyện.\"}");
+            writeError(response, HttpServletResponse.SC_BAD_REQUEST, "Thiếu mã phiên trò chuyện.");
             return;
         }
 
@@ -138,29 +134,25 @@ public class StaffChatServlet extends HttpServlet {
         // action = send
         User currentUser = resolveCurrentUser(request);
         if (currentUser == null) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"success\":false,\"error\":\"Phiên đăng nhập nhân viên đã hết hạn.\"}");
+            writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "Phiên đăng nhập nhân viên đã hết hạn.");
             return;
         }
 
         String rawMsg = request.getParameter("message");
         String content = rawMsg != null ? rawMsg.replace("\r\n", "\n").replace('\r', '\n').trim() : "";
         if (content.isEmpty()) {
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            response.getWriter().write("{\"success\":false,\"error\":\"Vui lòng nhập nội dung phản hồi.\"}");
+            writeError(response, HttpServletResponse.SC_BAD_REQUEST, "Vui lòng nhập nội dung phản hồi.");
             return;
         }
         if (content.length() > 1000) {
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            response.getWriter().write("{\"success\":false,\"error\":\"Tin nhắn tối đa 1000 ký tự.\"}");
+            writeError(response, HttpServletResponse.SC_BAD_REQUEST, "Tin nhắn tối đa 1000 ký tự.");
             return;
         }
 
         try {
             ChatMessage saved = chatDao.addStaffMessage(sessionId, currentUser.getMaNguoiDung(), currentUser.getHoTen(), content);
             if (saved == null) {
-                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                response.getWriter().write("{\"success\":false,\"error\":\"Không tìm thấy phiên trò chuyện.\"}");
+                writeError(response, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy phiên trò chuyện.");
                 return;
             }
             StringBuilder json = new StringBuilder();
@@ -171,8 +163,7 @@ public class StaffChatServlet extends HttpServlet {
             json.append("}");
             response.getWriter().write(json.toString());
         } catch (Exception e) {
-            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            response.getWriter().write("{\"success\":false,\"error\":\"Lỗi hệ thống khi gửi phản hồi.\"}");
+            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi hệ thống khi gửi phản hồi.");
         }
     }
 
@@ -181,25 +172,23 @@ public class StaffChatServlet extends HttpServlet {
         if (session == null) {
             return null;
         }
-        boolean isAdminRoute = "/admin/chat".equals(request.getServletPath());
-        String email = null;
-        if (isAdminRoute) {
-            email = firstNonBlank(
-                    (String) session.getAttribute("adminEmail"),
-                    (String) session.getAttribute("adminUser"),
-                    (String) session.getAttribute("staffUser")
-            );
-        } else {
-            email = firstNonBlank(
-                    (String) session.getAttribute("staffUser"),
-                    (String) session.getAttribute("adminEmail"),
-                    (String) session.getAttribute("adminUser")
-            );
-        }
-        if (email == null) {
-            return null;
-        }
-        return userDao.findByEmail(email);
+        String adminEmail = (String) session.getAttribute("adminEmail");
+        String adminUser = (String) session.getAttribute("adminUser");
+        String staffUser = (String) session.getAttribute("staffUser");
+        String email = "/admin/chat".equals(request.getServletPath())
+                ? firstNonBlank(adminEmail, adminUser, staffUser)
+                : firstNonBlank(staffUser, adminEmail, adminUser);
+        return email != null ? userDao.findByEmail(email) : null;
+    }
+
+    private static void prepareJson(HttpServletResponse response) {
+        response.setContentType("application/json;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    }
+
+    private static void writeError(HttpServletResponse response, int status, String msg) throws IOException {
+        response.setStatus(status);
+        response.getWriter().write("{\"success\":false,\"error\":\"" + JsonUtils.escape(msg) + "\"}");
     }
 
     private static String firstNonBlank(String... candidates) {

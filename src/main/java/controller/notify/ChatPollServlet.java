@@ -46,19 +46,12 @@ public class ChatPollServlet extends HttpServlet {
             return;
         }
 
-        int lastMessageId = 0;
-        String lastMsgParam = request.getParameter("lastMessageId");
-        if (lastMsgParam != null && !lastMsgParam.trim().isEmpty()) {
-            try {
-                lastMessageId = Integer.parseInt(lastMsgParam.trim());
-            } catch (NumberFormatException ignored) {
-                lastMessageId = 0;
-            }
-        }
+        int lastMessageId = parseIntSafe(request.getParameter("lastMessageId"));
 
-        int maxMessageId = chatDao.getMaxCustomerMessageId();
-        int totalUnread = chatDao.countTotalUnreadForStaff();
-        int openCount = chatDao.countOpenSessions();
+        int[] summary = chatDao.getPollSummary();
+        int maxMessageId = summary[0];
+        int totalUnread = summary[1];
+        int openCount = summary[2];
         boolean hasNew = (lastMessageId > 0) && (maxMessageId > lastMessageId);
 
         StringBuilder json = new StringBuilder();
@@ -92,5 +85,14 @@ public class ChatPollServlet extends HttpServlet {
 
         json.append("}");
         response.getWriter().write(json.toString());
+    }
+
+    private static int parseIntSafe(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return 0;
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
     }
 }

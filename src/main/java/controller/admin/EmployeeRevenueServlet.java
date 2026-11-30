@@ -77,55 +77,40 @@ public class EmployeeRevenueServlet extends HttpServlet {
 
         EntityManager em = JpaUtils.getEntityManager();
         try {
-            String jpqlEmpStats = "SELECT o.user.maNguoiDung, COUNT(o), COALESCE(SUM(o.tongTien), 0.0) " +
-                                  "FROM Order o " +
-                                  "WHERE o.trangThai = 'DaThanhToan' " +
-                                  "AND o.user IS NOT NULL " +
-                                  "AND o.ngayTao >= :startDate AND o.ngayTao <= :endDate " +
-                                  "GROUP BY o.user.maNguoiDung";
+            String jpqlAgg = "SELECT u.maNguoiDung, " +
+                             "SUM(CASE WHEN o.trangThai = 'DaThanhToan' THEN 1 ELSE 0 END), " +
+                             "COALESCE(SUM(CASE WHEN o.trangThai = 'DaThanhToan' THEN o.tongTien ELSE 0.0 END), 0.0), " +
+                             "SUM(CASE WHEN o.trangThai = 'DaHuy' THEN 1 ELSE 0 END) " +
+                             "FROM Order o LEFT JOIN o.user u " +
+                             "WHERE o.ngayTao >= :startDate AND o.ngayTao <= :endDate " +
+                             "AND o.trangThai IN ('DaThanhToan', 'DaHuy') " +
+                             "GROUP BY u.maNguoiDung";
 
-            List<Object[]> empStatsRaw = em.createQuery(jpqlEmpStats, Object[].class)
-                                           .setParameter("startDate", startDate)
-                                           .setParameter("endDate", endDate)
-                                           .getResultList();
+            List<Object[]> aggRows = em.createQuery(jpqlAgg, Object[].class)
+                                       .setParameter("startDate", startDate)
+                                       .setParameter("endDate", endDate)
+                                       .getResultList();
 
             Map<Integer, Long> ordersMap = new HashMap<>();
             Map<Integer, Double> revenueMap = new HashMap<>();
-            for (Object[] row : empStatsRaw) {
-                Integer empId = (Integer) row[0];
-                Long orders = ((Number) row[1]).longValue();
-                Double revenue = ((Number) row[2]).doubleValue();
-                ordersMap.put(empId, orders);
-                revenueMap.put(empId, revenue);
-            }
-
-            String jpqlCancelled = "SELECT o.user.maNguoiDung, COUNT(o) FROM Order o " +
-                                   "WHERE o.trangThai = 'DaHuy' " +
-                                   "AND o.user IS NOT NULL " +
-                                   "AND o.ngayTao >= :startDate AND o.ngayTao <= :endDate " +
-                                   "GROUP BY o.user.maNguoiDung";
-
-            List<Object[]> cancelledRaw = em.createQuery(jpqlCancelled, Object[].class)
-                                            .setParameter("startDate", startDate)
-                                            .setParameter("endDate", endDate)
-                                            .getResultList();
-
             Map<Integer, Long> cancelledMap = new HashMap<>();
-            for (Object[] row : cancelledRaw) {
-                cancelledMap.put((Integer) row[0], ((Number) row[1]).longValue());
+            long qrOrders = 0L;
+            double qrRevenue = 0.0;
+
+            for (Object[] row : aggRows) {
+                long paidOrders = row[1] != null ? ((Number) row[1]).longValue() : 0L;
+                double paidRev = row[2] != null ? ((Number) row[2]).doubleValue() : 0.0;
+                long cancelledOrders = row[3] != null ? ((Number) row[3]).longValue() : 0L;
+                if (row[0] == null) {
+                    qrOrders = paidOrders;
+                    qrRevenue = paidRev;
+                } else {
+                    Integer empId = ((Number) row[0]).intValue();
+                    ordersMap.put(empId, paidOrders);
+                    revenueMap.put(empId, paidRev);
+                    cancelledMap.put(empId, cancelledOrders);
+                }
             }
-
-            String jpqlQrOnly = "SELECT COUNT(o), COALESCE(SUM(o.tongTien), 0.0) FROM Order o " +
-                                "WHERE o.trangThai = 'DaThanhToan' " +
-                                "AND o.user IS NULL " +
-                                "AND o.ngayTao >= :startDate AND o.ngayTao <= :endDate";
-            Object[] qrResult = em.createQuery(jpqlQrOnly, Object[].class)
-                                  .setParameter("startDate", startDate)
-                                  .setParameter("endDate", endDate)
-                                  .getSingleResult();
-
-            long qrOrders = qrResult[0] != null ? ((Number) qrResult[0]).longValue() : 0L;
-            double qrRevenue = qrResult[1] != null ? ((Number) qrResult[1]).doubleValue() : 0.0;
             request.setAttribute("qrOrders", qrOrders);
             request.setAttribute("qrRevenue", qrRevenue);
 
@@ -177,28 +162,18 @@ public class EmployeeRevenueServlet extends HttpServlet {
             request.setAttribute("topSellerName", topSellerName);
             request.setAttribute("avgAov", totalStaffOrders > 0 ? totalStaffRevenue / totalStaffOrders : 0.0);
 
-            StringBuilder labelsJson = new StringBuilder("[");
-            StringBuilder revenueJson = new StringBuilder("[");
-            StringBuilder ordersJson = new StringBuilder("[");
-            boolean first = true;
+            StringJoiner labelsJson = new StringJoiner(",", "[", "]");
+            StringJoiner revenueJson = new StringJoiner(",", "[", "]");
+            StringJoiner ordersJson = new StringJoiner(",", "[", "]");
             for (Map<String, Object> row : staffReportList) {
                 double rev = (Double) row.get("revenue");
                 long comp = (Long) row.get("completedOrders");
                 if (rev > 0 || comp > 0) {
-                    if (!first) {
-                        labelsJson.append(",");
-                        revenueJson.append(",");
-                        ordersJson.append(",");
-                    }
-                    first = false;
-                    labelsJson.append("\"").append(JsonUtils.escape(String.valueOf(row.get("name")))).append("\"");
-                    revenueJson.append(Math.round(rev));
-                    ordersJson.append(comp);
+                    labelsJson.add("\"" + JsonUtils.escape(String.valueOf(row.get("name"))) + "\"");
+                    revenueJson.add(String.valueOf(Math.round(rev)));
+                    ordersJson.add(String.valueOf(comp));
                 }
             }
-            labelsJson.append("]");
-            revenueJson.append("]");
-            ordersJson.append("]");
 
             request.setAttribute("chartLabelsJson", labelsJson.toString());
             request.setAttribute("chartRevenueJson", revenueJson.toString());

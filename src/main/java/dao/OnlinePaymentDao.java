@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -91,22 +92,21 @@ public class OnlinePaymentDao {
         return defaultVal;
     }
 
-    public static int getTimeoutSeconds() {
+    private static int getIntConfig(String key, int def, int min, int max) {
         try {
-            int val = Integer.parseInt(getConfig("PAYMENT_TIMEOUT_SECONDS", "300"));
-            return Math.max(30, Math.min(val, 1800));
+            int val = Integer.parseInt(getConfig(key, String.valueOf(def)));
+            return Math.max(min, Math.min(val, max));
         } catch (NumberFormatException e) {
-            return 300;
+            return def;
         }
     }
 
+    public static int getTimeoutSeconds() {
+        return getIntConfig("PAYMENT_TIMEOUT_SECONDS", 300, 30, 1800);
+    }
+
     public static int getGraceSeconds() {
-        try {
-            int val = Integer.parseInt(getConfig("PAYMENT_GRACE_SECONDS", "30"));
-            return Math.max(0, Math.min(val, 300));
-        } catch (NumberFormatException e) {
-            return 30;
-        }
+        return getIntConfig("PAYMENT_GRACE_SECONDS", 30, 0, 300);
     }
 
     public static String getBankCode() {
@@ -238,7 +238,7 @@ public class OnlinePaymentDao {
         String finalOrderType = (isQrMode && !"MangVe".equalsIgnoreCase(rawOrderType)) ? "TaiCho" : "MangVe";
         Integer selectedTableId = null;
         if ("TaiCho".equals(finalOrderType)) {
-            Table resolvedTable = resolveTable(rawTableIdOrCode);
+            Table resolvedTable = new TableDao().resolve(rawTableIdOrCode);
             if (resolvedTable == null) {
                 throw new IllegalArgumentException("Vui lòng chọn số bàn quý khách đang ngồi!");
             }
@@ -355,40 +355,30 @@ public class OnlinePaymentDao {
             // 5. Khóa dòng theo IdempotencyKey để chống race condition tạo 2 mã QR cùng lúc
             @SuppressWarnings("unchecked")
             List<Object[]> existingRows = em.createNativeQuery(
-                    "SELECT MaGiaoDich, MaThamChieu, StatusToken, TrangThai, SoTienCanThanhToan, " +
-                    "SoTienThucNhan, MaHoaDon, CartHash, " +
+                    "SELECT MaGiaoDich, IdempotencyKey, MaThamChieu, StatusToken, TrangThai, " +
+                    "SoTienCanThanhToan, SoTienThucNhan, MaHoaDon, " +
                     "EXTRACT(EPOCH FROM (HanThanhToan - CURRENT_TIMESTAMP)) * 1000.0, " +
-                    "EXTRACT(EPOCH FROM NgayTao) * 1000.0 " +
+                    "EXTRACT(EPOCH FROM NgayTao) * 1000.0, CartHash " +
                     "FROM GiaoDichThanhToan WHERE IdempotencyKey = ?1 FOR UPDATE"
             ).setParameter(1, idemKey).getResultList();
 
             if (!existingRows.isEmpty()) {
                 Object[] row = existingRows.get(0);
                 int existingId = ((Number) row[0]).intValue();
-                String existingTx = String.valueOf(row[1]);
-                String existingStatusToken = String.valueOf(row[2]);
-                String existingStatus = String.valueOf(row[3]).trim();
-                long existingAmount = Math.round(((Number) row[4]).doubleValue());
-                Long existingReceived = row[5] != null ? Math.round(((Number) row[5]).doubleValue()) : null;
-                Integer existingOrderId = row[6] != null ? ((Number) row[6]).intValue() : null;
-                String existingCartHash = String.valueOf(row[7]);
+                String existingStatus = String.valueOf(row[4]).trim();
                 long remainingMs = row[8] != null ? Math.round(((Number) row[8]).doubleValue()) : 0L;
-                long createdAtMs = row[9] != null ? Math.round(((Number) row[9]).doubleValue()) : System.currentTimeMillis();
+                String existingCartHash = String.valueOf(row[10]);
 
-                // Nếu phiên đã PAID / LATE_PAID_REFUND / UNDERPAID -> trả về luôn để chặn thanh toán lặp
-                if ("PAID".equals(existingStatus) || "LATE_PAID_REFUND".equals(existingStatus) || "UNDERPAID".equals(existingStatus)) {
-                    tx.commit();
-                    return buildIntentView(existingId, idemKey, existingTx, existingStatusToken,
-                            existingStatus, existingAmount, existingReceived, existingOrderId,
-                            createdAtMs, remainingMs, true);
-                }
+                boolean isFinalized = "PAID".equals(existingStatus)
+                        || "LATE_PAID_REFUND".equals(existingStatus)
+                        || "UNDERPAID".equals(existingStatus);
+                boolean canReusePending = "PENDING".equals(existingStatus)
+                        && remainingMs > 0L
+                        && cartHash.equals(existingCartHash);
 
-                // Nếu vẫn đang PENDING còn hạn VÀ cùng nội dung giỏ hàng -> tái sử dụng đúng 1 mã QR
-                if ("PENDING".equals(existingStatus) && remainingMs > 0L && cartHash.equals(existingCartHash)) {
+                if (isFinalized || canReusePending) {
                     tx.commit();
-                    return buildIntentView(existingId, idemKey, existingTx, existingStatusToken,
-                            existingStatus, existingAmount, existingReceived, existingOrderId,
-                            createdAtMs, remainingMs, true);
+                    return mapRowToIntentView(row, existingStatus, remainingMs);
                 }
 
                 // Nếu đã EXPIRED, CANCELLED hoặc giỏ hàng thay đổi -> archive key cũ để giữ audit trail MaThamChieu
@@ -458,6 +448,17 @@ public class OnlinePaymentDao {
      * Truy vấn trạng thái giao dịch cho Frontend polling (yêu cầu khớp cả txCode + statusToken chống BOLA).
      */
     public PaymentIntentView getIntentStatus(String rawTxCode, String rawStatusToken) {
+        return queryAndTransitionIntent(rawTxCode, rawStatusToken, false);
+    }
+
+    /**
+     * Hủy phiên chờ thanh toán khi khách chuyển về Tiền mặt hoặc đóng phiên (không hủy nếu đã PAID).
+     */
+    public PaymentIntentView cancelIntent(String rawTxCode, String rawStatusToken) {
+        return queryAndTransitionIntent(rawTxCode, rawStatusToken, true);
+    }
+
+    private PaymentIntentView queryAndTransitionIntent(String rawTxCode, String rawStatusToken, boolean cancelMode) {
         ensureSchema();
         String txCode = normalizeTxCode(rawTxCode);
         String token = rawStatusToken == null ? "" : rawStatusToken.trim();
@@ -487,17 +488,16 @@ public class OnlinePaymentDao {
 
             Object[] row = rows.get(0);
             int id = ((Number) row[0]).intValue();
-            String idemKey = String.valueOf(row[1]);
-            String foundTx = String.valueOf(row[2]);
-            String foundToken = String.valueOf(row[3]);
             String status = String.valueOf(row[4]).trim();
-            long amount = Math.round(((Number) row[5]).doubleValue());
-            Long received = row[6] != null ? Math.round(((Number) row[6]).doubleValue()) : null;
-            Integer orderId = row[7] != null ? ((Number) row[7]).intValue() : null;
             long remainingMs = row[8] != null ? Math.round(((Number) row[8]).doubleValue()) : 0L;
-            long createdAtMs = row[9] != null ? Math.round(((Number) row[9]).doubleValue()) : System.currentTimeMillis();
 
-            if ("PENDING".equals(status) && remainingMs <= 0L) {
+            if (cancelMode && "PENDING".equals(status)) {
+                em.createNativeQuery(
+                        "UPDATE GiaoDichThanhToan SET TrangThai = 'CANCELLED' WHERE MaGiaoDich = ?1"
+                ).setParameter(1, id).executeUpdate();
+                status = "CANCELLED";
+                remainingMs = 0L;
+            } else if (!cancelMode && "PENDING".equals(status) && remainingMs <= 0L) {
                 em.createNativeQuery(
                         "UPDATE GiaoDichThanhToan SET TrangThai = 'EXPIRED' " +
                         "WHERE MaGiaoDich = ?1 AND TrangThai = 'PENDING' AND HanThanhToan <= CURRENT_TIMESTAMP"
@@ -507,69 +507,10 @@ public class OnlinePaymentDao {
             }
 
             tx.commit();
-            return buildIntentView(id, idemKey, foundTx, foundToken, status, amount,
-                    received, orderId, createdAtMs, remainingMs, true);
+            return mapRowToIntentView(row, status, remainingMs);
         } catch (Exception e) {
             if (tx != null && tx.isActive()) tx.rollback();
-            LOGGER.log(Level.WARNING, "Lỗi kiểm tra trạng thái giao dịch " + txCode, e);
-            return null;
-        } finally {
-            em.close();
-        }
-    }
-
-    /**
-     * Hủy phiên chờ thanh toán khi khách chuyển về Tiền mặt hoặc đóng phiên (không hủy nếu đã PAID).
-     */
-    public PaymentIntentView cancelIntent(String rawTxCode, String rawStatusToken) {
-        ensureSchema();
-        String txCode = normalizeTxCode(rawTxCode);
-        String token = rawStatusToken == null ? "" : rawStatusToken.trim();
-        if (txCode.isEmpty() || token.isEmpty()) {
-            return null;
-        }
-
-        EntityManager em = JpaUtils.getEntityManager();
-        EntityTransaction tx = em.getTransaction();
-        try {
-            tx.begin();
-            @SuppressWarnings("unchecked")
-            List<Object[]> rows = em.createNativeQuery(
-                    "SELECT MaGiaoDich, IdempotencyKey, TrangThai, SoTienCanThanhToan, SoTienThucNhan, MaHoaDon, " +
-                    "EXTRACT(EPOCH FROM (HanThanhToan - CURRENT_TIMESTAMP)) * 1000.0, " +
-                    "EXTRACT(EPOCH FROM NgayTao) * 1000.0 " +
-                    "FROM GiaoDichThanhToan WHERE MaThamChieu = ?1 AND StatusToken = ?2 FOR UPDATE"
-            ).setParameter(1, txCode)
-             .setParameter(2, token)
-             .getResultList();
-
-            if (rows.isEmpty()) {
-                tx.rollback();
-                return null;
-            }
-            Object[] row = rows.get(0);
-            int id = ((Number) row[0]).intValue();
-            String idemKey = String.valueOf(row[1]);
-            String status = String.valueOf(row[2]).trim();
-            long amount = Math.round(((Number) row[3]).doubleValue());
-            Long received = row[4] != null ? Math.round(((Number) row[4]).doubleValue()) : null;
-            Integer orderId = row[5] != null ? ((Number) row[5]).intValue() : null;
-            long remainingMs = row[6] != null ? Math.round(((Number) row[6]).doubleValue()) : 0L;
-            long createdAtMs = row[7] != null ? Math.round(((Number) row[7]).doubleValue()) : System.currentTimeMillis();
-
-            if ("PENDING".equals(status)) {
-                em.createNativeQuery(
-                        "UPDATE GiaoDichThanhToan SET TrangThai = 'CANCELLED' WHERE MaGiaoDich = ?1"
-                ).setParameter(1, id).executeUpdate();
-                status = "CANCELLED";
-                remainingMs = 0L;
-            }
-            tx.commit();
-            return buildIntentView(id, idemKey, txCode, token, status, amount,
-                    received, orderId, createdAtMs, remainingMs, true);
-        } catch (Exception e) {
-            if (tx != null && tx.isActive()) tx.rollback();
-            LOGGER.log(Level.WARNING, "Lỗi hủy giao dịch " + txCode, e);
+            LOGGER.log(Level.WARNING, (cancelMode ? "Lỗi hủy giao dịch " : "Lỗi kiểm tra trạng thái giao dịch ") + txCode, e);
             return null;
         } finally {
             em.close();
@@ -676,13 +617,7 @@ public class OnlinePaymentDao {
 
             // Kiểm tra chuyển thiếu tiền
             if (transferAmount < expectedAmount) {
-                em.createNativeQuery(
-                        "UPDATE GiaoDichThanhToan SET TrangThai = 'UNDERPAID', SoTienThucNhan = ?1, " +
-                        "MaGiaoDichNganHang = ?2, ThoiGianXacNhan = CURRENT_TIMESTAMP WHERE MaGiaoDich = ?3"
-                ).setParameter(1, BigDecimal.valueOf(transferAmount))
-                 .setParameter(2, bankTxId)
-                 .setParameter(3, gdId)
-                 .executeUpdate();
+                markAbnormalPayment(em, gdId, "UNDERPAID", transferAmount, bankTxId);
                 tx.commit();
                 result.status = "UNDERPAID";
                 result.message = "Số tiền nhận (" + transferAmount + "đ) nhỏ hơn số tiền cần thanh toán (" + expectedAmount + "đ).";
@@ -694,13 +629,7 @@ public class OnlinePaymentDao {
             // Kiểm tra quá hạn hoặc đã hủy trước khi tiền về -> cờ hoàn tiền / đối soát, KHÔNG tạo đơn đúp
             boolean isInvalidTiming = pastGrace || "EXPIRED".equals(currentStatus) || "CANCELLED".equals(currentStatus);
             if (isInvalidTiming || !"PENDING".equals(currentStatus)) {
-                em.createNativeQuery(
-                        "UPDATE GiaoDichThanhToan SET TrangThai = 'LATE_PAID_REFUND', SoTienThucNhan = ?1, " +
-                        "MaGiaoDichNganHang = ?2, ThoiGianXacNhan = CURRENT_TIMESTAMP WHERE MaGiaoDich = ?3"
-                ).setParameter(1, BigDecimal.valueOf(transferAmount))
-                 .setParameter(2, bankTxId)
-                 .setParameter(3, gdId)
-                 .executeUpdate();
+                markAbnormalPayment(em, gdId, "LATE_PAID_REFUND", transferAmount, bankTxId);
                 tx.commit();
                 result.status = "LATE_PAID_REFUND";
                 result.message = "Tiền về sau khi mã QR đã hết hạn/hủy — đã đánh dấu đối soát hoàn tiền để tránh tính x2.";
@@ -796,6 +725,30 @@ public class OnlinePaymentDao {
         }
     }
 
+    private static void markAbnormalPayment(EntityManager em, int gdId, String status, long transferAmount, String bankTxId) {
+        em.createNativeQuery(
+                "UPDATE GiaoDichThanhToan SET TrangThai = ?1, SoTienThucNhan = ?2, " +
+                "MaGiaoDichNganHang = ?3, ThoiGianXacNhan = CURRENT_TIMESTAMP WHERE MaGiaoDich = ?4"
+        ).setParameter(1, status)
+         .setParameter(2, BigDecimal.valueOf(transferAmount))
+         .setParameter(3, bankTxId)
+         .setParameter(4, gdId)
+         .executeUpdate();
+    }
+
+    private PaymentIntentView mapRowToIntentView(Object[] row, String status, long remainingMs) {
+        int id = ((Number) row[0]).intValue();
+        String idemKey = String.valueOf(row[1]);
+        String txCode = String.valueOf(row[2]);
+        String statusToken = String.valueOf(row[3]);
+        long amount = Math.round(((Number) row[5]).doubleValue());
+        Long received = row[6] != null ? Math.round(((Number) row[6]).doubleValue()) : null;
+        Integer orderId = row[7] != null ? ((Number) row[7]).intValue() : null;
+        long createdAtMs = row[9] != null ? Math.round(((Number) row[9]).doubleValue()) : System.currentTimeMillis();
+        return buildIntentView(id, idemKey, txCode, statusToken, status, amount,
+                received, orderId, createdAtMs, remainingMs, true);
+    }
+
     private PaymentIntentView buildIntentView(
             int id,
             String idemKey,
@@ -833,24 +786,6 @@ public class OnlinePaymentDao {
                 + "&accountName=" + URLEncoder.encode(view.bankOwner, StandardCharsets.UTF_8);
         view.reused = reused;
         return view;
-    }
-
-    private static Table resolveTable(String tableIdStr) {
-        if (tableIdStr == null || tableIdStr.trim().isEmpty()) {
-            return null;
-        }
-        String trimmed = tableIdStr.trim();
-        TableDao tableDao = new TableDao();
-        try {
-            int id = Integer.parseInt(trimmed);
-            return tableDao.findById(id);
-        } catch (NumberFormatException ex) {
-            Table t = tableDao.findByQR(trimmed);
-            if (t == null) {
-                t = tableDao.findByTenBan(trimmed);
-            }
-            return t;
-        }
     }
 
     private static String generateUniqueTxCode(EntityManager em) {
@@ -970,12 +905,7 @@ public class OnlinePaymentDao {
     private static String sha256Hex(String input) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                hex.append(String.format("%02x", b));
-            }
-            return hex.toString();
+            return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
             throw new RuntimeException("Không thể băm SHA-256.", e);
         }

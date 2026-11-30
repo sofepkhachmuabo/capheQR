@@ -3,14 +3,21 @@ package utils;
 import entity.ChatMessage;
 import entity.ChatSession;
 
-import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Helper chuyển đổi đối tượng ChatSession / ChatMessage sang JSON an toàn, tránh trùng lặp giữa các Servlet.
  */
 public final class ChatJsonUtils {
+
+    private static final ZoneId DEFAULT_ZONE = ZoneId.systemDefault();
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("dd/MM HH:mm");
 
     private ChatJsonUtils() {
     }
@@ -19,14 +26,14 @@ public final class ChatJsonUtils {
         if (date == null) {
             return "";
         }
-        return new SimpleDateFormat("HH:mm").format(date);
+        return Instant.ofEpochMilli(date.getTime()).atZone(DEFAULT_ZONE).format(TIME_FMT);
     }
 
     public static String formatDateTime(Date date) {
         if (date == null) {
             return "";
         }
-        return new SimpleDateFormat("dd/MM HH:mm").format(date);
+        return Instant.ofEpochMilli(date.getTime()).atZone(DEFAULT_ZONE).format(DATE_TIME_FMT);
     }
 
     public static String toSessionJson(ChatSession s) {
@@ -76,26 +83,16 @@ public final class ChatJsonUtils {
     }
 
     public static String toMessageListJson(List<ChatMessage> list) {
-        StringBuilder sb = new StringBuilder("[");
-        if (list != null) {
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) sb.append(",");
-                sb.append(toMessageJson(list.get(i)));
-            }
+        if (list == null || list.isEmpty()) {
+            return "[]";
         }
-        sb.append("]");
-        return sb.toString();
+        return list.stream().map(ChatJsonUtils::toMessageJson).collect(Collectors.joining(",", "[", "]"));
     }
 
     public static String toSessionListJson(List<ChatSession> list) {
-        StringBuilder sb = new StringBuilder("[");
-        if (list != null) {
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) sb.append(",");
-                sb.append(toSessionJson(list.get(i)));
-            }
+        if (list == null || list.isEmpty()) {
+            return "[]";
         }
-        sb.append("]");
-        return sb.toString();
+        return list.stream().map(ChatJsonUtils::toSessionJson).collect(Collectors.joining(",", "[", "]"));
     }
 }

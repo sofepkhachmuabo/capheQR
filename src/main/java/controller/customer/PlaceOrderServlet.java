@@ -7,6 +7,7 @@ import dao.TableDao;
 import entity.*;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -166,19 +167,7 @@ public class PlaceOrderServlet extends HttpServlet {
                         tableIdStr = request.getParameter("qr");
                     }
 
-                    TableDao tableDao = new TableDao();
-                    if (tableIdStr != null && !tableIdStr.trim().isEmpty()) {
-                        tableIdStr = tableIdStr.trim();
-                        try {
-                            int tableId = Integer.parseInt(tableIdStr);
-                            selectedTable = tableDao.findById(tableId);
-                        } catch (NumberFormatException ex) {
-                            selectedTable = tableDao.findByQR(tableIdStr);
-                            if (selectedTable == null) {
-                                selectedTable = tableDao.findByTenBan(tableIdStr);
-                            }
-                        }
-                    }
+                    selectedTable = new TableDao().resolve(tableIdStr);
 
                     // Nếu vẫn chưa tìm được bàn khi chọn Phục vụ tại quán, báo lỗi để khách chọn bàn
                     if (selectedTable == null) {
@@ -282,7 +271,7 @@ public class PlaceOrderServlet extends HttpServlet {
                 }
             }
 
-            int finalOrderId;
+            int finalOrderId = 0;
             boolean isMerged = false;
             if (mergeTableId != null) {
                 Order existingActive = orderDao.findActiveOrderByTable(mergeTableId);
@@ -295,26 +284,19 @@ public class PlaceOrderServlet extends HttpServlet {
                         String dNote = "[Dùng " + usedPoints + "đ giảm " + (int) discountAmount + "đ]";
                         extraNote = extraNote.isEmpty() ? dNote : (extraNote + " " + dNote);
                     }
-                    boolean mergedOk = orderDao.mergeIntoActiveOrder(
+                    if (orderDao.mergeIntoActiveOrder(
                             existingActive.getMaHoaDon(),
                             details,
                             finalTotal,
                             "MangVe".equalsIgnoreCase(finalOrderType),
                             customer,
-                            extraNote
-                    );
-                    if (mergedOk) {
+                            extraNote)) {
                         isMerged = true;
                         finalOrderId = existingActive.getMaHoaDon();
-                    } else {
-                        orderDao.create(order);
-                        finalOrderId = order.getMaHoaDon();
                     }
-                } else {
-                    orderDao.create(order);
-                    finalOrderId = order.getMaHoaDon();
                 }
-            } else {
+            }
+            if (!isMerged) {
                 orderDao.create(order);
                 finalOrderId = order.getMaHoaDon();
             }
@@ -333,15 +315,13 @@ public class PlaceOrderServlet extends HttpServlet {
 
             try {
                 // Xóa Cookie thông tin khách hàng cũ trên máy khách nếu có
-                jakarta.servlet.http.Cookie nameCookie = new jakarta.servlet.http.Cookie("coffee_cust_name", "");
-                nameCookie.setMaxAge(0);
-                nameCookie.setPath(request.getContextPath().isEmpty() ? "/" : request.getContextPath());
-                response.addCookie(nameCookie);
-
-                jakarta.servlet.http.Cookie phoneCookie = new jakarta.servlet.http.Cookie("coffee_cust_phone", "");
-                phoneCookie.setMaxAge(0);
-                phoneCookie.setPath(request.getContextPath().isEmpty() ? "/" : request.getContextPath());
-                response.addCookie(phoneCookie);
+                String cookiePath = request.getContextPath().isEmpty() ? "/" : request.getContextPath();
+                for (String cookieName : new String[]{"coffee_cust_name", "coffee_cust_phone"}) {
+                    Cookie cookie = new Cookie(cookieName, "");
+                    cookie.setMaxAge(0);
+                    cookie.setPath(cookiePath);
+                    response.addCookie(cookie);
+                }
             } catch (Exception cookieEx) {
                 LOGGER.log(Level.FINE, "Không thể xóa cookie khách hàng cũ", cookieEx);
             }

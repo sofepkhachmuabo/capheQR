@@ -13,17 +13,21 @@ import utils.ChatJsonUtils;
 import utils.JsonUtils;
 
 import java.io.IOException;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * API Chat phía Khách hàng (Không yêu cầu đăng nhập, định danh an toàn qua UUID session token).
+ * API Chat phía Khách hàng (Không yêu cầu đăng nhập, định danh an toàn qua danh sách UUID token thuộc HttpSession).
  */
 @WebServlet("/chat/customer")
 public class CustomerChatServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
-    private static final String SESSION_TOKEN_ATTR = "customerChatToken";
+    private static final String SESSION_OWNED_TOKENS_ATTR = "ownedChatTokens";
+    private static final int MAX_OWNED_TOKENS = 20;
+    private static final String INVALID_TOKEN_MSG = "Phiên trò chuyện không hợp lệ hoặc đã hết hạn.";
     private static final Pattern UUID_PATTERN = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     );
@@ -38,41 +42,50 @@ public class CustomerChatServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
-        request.setCharacterEncoding("UTF-8");
-        response.setContentType("application/json;charset=UTF-8");
-        response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        prepareJson(request, response);
 
         String action = request.getParameter("action");
-        HttpSession httpSession = request.getSession(true);
-        String token = resolveToken(httpSession, request.getParameter("token"), false);
+        HttpSession existingSession = request.getSession(false);
+        String clientToken = normalizeUuid(request.getParameter("token"));
 
         if ("sync-context".equalsIgnoreCase(action)) {
-            if (token != null) {
-                boolean clearTable = "true".equalsIgnoreCase(request.getParameter("clearTable"));
-                Integer tableId = clearTable ? null : resolveTableId(request, httpSession);
-                String custName = sanitizeText(request.getParameter("customerName"), 100);
-                String custPhone = sanitizePhone(request.getParameter("customerPhone"));
-                chatDao.updateSessionContext(token, tableId, clearTable, custName, custPhone);
+            if (clientToken == null) {
+                response.getWriter().write("{\"success\":true}");
+                return;
             }
+            if (!isOwnedToken(existingSession, clientToken)) {
+                writeForbiddenReset(response, false);
+                return;
+            }
+            boolean clearTable = "true".equalsIgnoreCase(request.getParameter("clearTable"));
+            Integer tableId = clearTable ? null : resolveTableId(request, existingSession);
+            String custName = sanitizeText(request.getParameter("customerName"), 100);
+            String custPhone = sanitizePhone(request.getParameter("customerPhone"));
+            chatDao.updateSessionContext(clientToken, tableId, clearTable, custName, custPhone);
             response.getWriter().write("{\"success\":true}");
             return;
         }
 
-        // Mặc định: poll tin nhắn
-        if (token == null) {
+        // Mặc định: poll tin nhắn (tuyệt đối không đọc fallback token từ HttpSession)
+        if (clientToken == null) {
             response.getWriter().write("{\"exists\":false,\"unreadCount\":0,\"messages\":[]}");
             return;
         }
+        if (!isOwnedToken(existingSession, clientToken)) {
+            writeForbiddenReset(response, true);
+            return;
+        }
 
-        ChatSession chatSession = chatDao.findSessionByToken(token);
+        ChatSession chatSession = chatDao.findSessionByToken(clientToken);
         if (chatSession == null) {
-            response.getWriter().write("{\"exists\":false,\"token\":\"" + JsonUtils.escape(token) + "\",\"unreadCount\":0,\"messages\":[]}");
+            response.getWriter().write("{\"exists\":false,\"token\":\"" + JsonUtils.escape(clientToken) + "\",\"unreadCount\":0,\"messages\":[]}");
             return;
         }
 
         // Tự động gửi tin nhắn trấn an nếu khách đã đợi > 15s chưa có nhân viên phản hồi
-        chatDao.checkAndSendWaitAutoReply(chatSession.getMaPhien());
-        chatSession = chatDao.findSessionById(chatSession.getMaPhien());
+        if (chatDao.checkAndSendWaitAutoReply(chatSession.getMaPhien())) {
+            chatSession = chatDao.findSessionById(chatSession.getMaPhien());
+        }
 
         int afterId = parseIntSafe(request.getParameter("afterId"), 0);
         boolean markRead = "true".equalsIgnoreCase(request.getParameter("markRead"));
@@ -86,7 +99,7 @@ public class CustomerChatServlet extends HttpServlet {
         StringBuilder json = new StringBuilder();
         json.append("{");
         json.append("\"exists\":true,");
-        json.append("\"token\":\"").append(JsonUtils.escape(token)).append("\",");
+        json.append("\"token\":\"").append(JsonUtils.escape(clientToken)).append("\",");
         json.append("\"sessionId\":").append(chatSession.getMaPhien()).append(",");
         json.append("\"status\":\"").append(JsonUtils.escape(chatSession.getTrangThai())).append("\",");
         json.append("\"channel\":\"").append(JsonUtils.escape(chatSession.getChannelType())).append("\",");
@@ -102,27 +115,30 @@ public class CustomerChatServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
-        request.setCharacterEncoding("UTF-8");
-        response.setContentType("application/json;charset=UTF-8");
-        response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        prepareJson(request, response);
 
         String action = request.getParameter("action");
-        HttpSession httpSession = request.getSession(true);
 
         if ("reset".equalsIgnoreCase(action)) {
-            String freshToken = UUID.randomUUID().toString();
-            httpSession.setAttribute(SESSION_TOKEN_ATTR, freshToken);
-            response.getWriter().write("{\"success\":true,\"token\":\"" + JsonUtils.escape(freshToken) + "\"}");
+            String oldToken = normalizeUuid(request.getParameter("token"));
+            revokeOwnedToken(request.getSession(false), oldToken);
+            response.getWriter().write("{\"success\":true}");
             return;
         }
 
         if ("mark-read".equalsIgnoreCase(action)) {
-            String token = resolveToken(httpSession, request.getParameter("token"), false);
-            if (token != null) {
-                ChatSession chatSession = chatDao.findSessionByToken(token);
-                if (chatSession != null) {
-                    chatDao.markReadByCustomer(chatSession.getMaPhien());
-                }
+            String clientToken = normalizeUuid(request.getParameter("token"));
+            if (clientToken == null) {
+                response.getWriter().write("{\"success\":true}");
+                return;
+            }
+            if (!isOwnedToken(request.getSession(false), clientToken)) {
+                writeForbiddenReset(response, false);
+                return;
+            }
+            ChatSession chatSession = chatDao.findSessionByToken(clientToken);
+            if (chatSession != null) {
+                chatDao.markReadByCustomer(chatSession.getMaPhien());
             }
             response.getWriter().write("{\"success\":true}");
             return;
@@ -131,17 +147,28 @@ public class CustomerChatServlet extends HttpServlet {
         // action = send
         String content = sanitizeMessage(request.getParameter("message"));
         if (content == null || content.isEmpty()) {
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            response.getWriter().write("{\"success\":false,\"error\":\"Vui lòng nhập nội dung tin nhắn.\"}");
+            writeError(response, HttpServletResponse.SC_BAD_REQUEST, "Vui lòng nhập nội dung tin nhắn.");
             return;
         }
         if (content.length() > 1000) {
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            response.getWriter().write("{\"success\":false,\"error\":\"Tin nhắn tối đa 1000 ký tự.\"}");
+            writeError(response, HttpServletResponse.SC_BAD_REQUEST, "Tin nhắn tối đa 1000 ký tự.");
             return;
         }
 
-        String token = resolveToken(httpSession, request.getParameter("token"), true);
+        HttpSession httpSession = request.getSession(true);
+        String clientToken = normalizeUuid(request.getParameter("token"));
+        String token;
+        if (clientToken != null) {
+            if (!isOwnedToken(httpSession, clientToken)) {
+                writeForbiddenReset(response, false);
+                return;
+            }
+            token = clientToken;
+        } else {
+            token = UUID.randomUUID().toString();
+            registerOwnedToken(httpSession, token);
+        }
+
         boolean clearTable = "true".equalsIgnoreCase(request.getParameter("clearTable"));
         Integer tableId = clearTable ? null : resolveTableId(request, httpSession);
         String customerName = sanitizeText(request.getParameter("customerName"), 100);
@@ -159,27 +186,103 @@ public class CustomerChatServlet extends HttpServlet {
             json.append("}");
             response.getWriter().write(json.toString());
         } catch (Exception e) {
-            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            response.getWriter().write("{\"success\":false,\"error\":\"Không thể gửi tin nhắn lúc này. Vui lòng thử lại.\"}");
+            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Không thể gửi tin nhắn lúc này. Vui lòng thử lại.");
         }
     }
 
-    private String resolveToken(HttpSession httpSession, String clientToken, boolean createIfMissing) {
-        Object sessObj = httpSession.getAttribute(SESSION_TOKEN_ATTR);
-        if (sessObj instanceof String && UUID_PATTERN.matcher((String) sessObj).matches()) {
-            return (String) sessObj;
+    private static void prepareJson(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        request.setCharacterEncoding("UTF-8");
+        response.setContentType("application/json;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    }
+
+    private static void writeError(HttpServletResponse response, int status, String msg) throws IOException {
+        response.setStatus(status);
+        response.getWriter().write("{\"success\":false,\"error\":\"" + JsonUtils.escape(msg) + "\"}");
+    }
+
+    private static void writeForbiddenReset(HttpServletResponse response, boolean pollFormat) throws IOException {
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        if (pollFormat) {
+            response.getWriter().write("{\"exists\":false,\"resetRequired\":true,\"unreadCount\":0,\"messages\":[],\"error\":\"" + INVALID_TOKEN_MSG + "\"}");
+        } else {
+            response.getWriter().write("{\"success\":false,\"resetRequired\":true,\"error\":\"" + INVALID_TOKEN_MSG + "\"}");
         }
-        if (clientToken != null && UUID_PATTERN.matcher(clientToken.trim()).matches()) {
-            String valid = clientToken.trim();
-            httpSession.setAttribute(SESSION_TOKEN_ATTR, valid);
-            return valid;
+    }
+
+    private static String normalizeUuid(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        return UUID_PATTERN.matcher(trimmed).matches() ? trimmed : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static LinkedHashSet<String> getOwnedTokenSet(HttpSession session, boolean create) {
+        if (session == null) {
+            return null;
         }
-        if (createIfMissing) {
-            String generated = UUID.randomUUID().toString();
-            httpSession.setAttribute(SESSION_TOKEN_ATTR, generated);
-            return generated;
+        synchronized (session) {
+            Object attr = session.getAttribute(SESSION_OWNED_TOKENS_ATTR);
+            if (attr instanceof LinkedHashSet<?>) {
+                return (LinkedHashSet<String>) attr;
+            }
+            if (!create) {
+                return null;
+            }
+            LinkedHashSet<String> created = new LinkedHashSet<>();
+            session.setAttribute(SESSION_OWNED_TOKENS_ATTR, created);
+            return created;
         }
-        return null;
+    }
+
+    private static void registerOwnedToken(HttpSession session, String token) {
+        if (session == null || token == null) {
+            return;
+        }
+        LinkedHashSet<String> tokens = getOwnedTokenSet(session, true);
+        synchronized (tokens) {
+            if (tokens.contains(token)) {
+                tokens.remove(token);
+            } else {
+                while (tokens.size() >= MAX_OWNED_TOKENS) {
+                    Iterator<String> it = tokens.iterator();
+                    if (!it.hasNext()) {
+                        break;
+                    }
+                    it.next();
+                    it.remove();
+                }
+            }
+            tokens.add(token);
+        }
+    }
+
+    private static boolean isOwnedToken(HttpSession session, String token) {
+        if (session == null || token == null) {
+            return false;
+        }
+        LinkedHashSet<String> tokens = getOwnedTokenSet(session, false);
+        if (tokens == null) {
+            return false;
+        }
+        synchronized (tokens) {
+            return tokens.contains(token);
+        }
+    }
+
+    private static void revokeOwnedToken(HttpSession session, String token) {
+        if (session == null) {
+            return;
+        }
+        if (token != null) {
+            LinkedHashSet<String> tokens = getOwnedTokenSet(session, false);
+            if (tokens != null) {
+                synchronized (tokens) {
+                    tokens.remove(token);
+                }
+            }
+        }
+        session.removeAttribute("customerChatToken");
     }
 
     private Integer resolveTableId(HttpServletRequest request, HttpSession httpSession) {
@@ -187,6 +290,9 @@ public class CustomerChatServlet extends HttpServlet {
         if (tableParam != null && !tableParam.trim().isEmpty()) {
             int parsed = parseIntSafe(tableParam, 0);
             if (parsed > 0) return parsed;
+        }
+        if (httpSession == null) {
+            return null;
         }
         Object sessTable = httpSession.getAttribute("sessionTableId");
         if (sessTable instanceof Number) {

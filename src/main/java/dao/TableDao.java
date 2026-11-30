@@ -88,6 +88,22 @@ public class TableDao {
     }
 
     /**
+     * Định danh bàn linh hoạt theo ID số, mã QR hoặc tên bàn.
+     */
+    public Table resolve(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        try {
+            return findById(Integer.parseInt(trimmed));
+        } catch (NumberFormatException ex) {
+            Table t = findByQR(trimmed);
+            return t != null ? t : findByTenBan(trimmed);
+        }
+    }
+
+    /**
      * Thêm mới một bàn ăn.
      */
     public Table create(Table table) {

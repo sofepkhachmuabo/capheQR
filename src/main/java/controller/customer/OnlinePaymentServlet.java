@@ -38,8 +38,7 @@ public class OnlinePaymentServlet extends HttpServlet {
 
         String path = request.getServletPath();
         if (!"/payment/online/status".equals(path)) {
-            response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-            response.getWriter().write("{\"success\":false,\"error\":\"Phương thức không được hỗ trợ.\"}");
+            writeError(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "Phương thức không được hỗ trợ.");
             return;
         }
 
@@ -47,8 +46,7 @@ public class OnlinePaymentServlet extends HttpServlet {
         String token = request.getParameter("token");
         PaymentIntentView view = onlinePaymentDao.getIntentStatus(txCode, token);
         if (view == null) {
-            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-            response.getWriter().write("{\"success\":false,\"error\":\"Không tìm thấy phiên thanh toán hoặc token không khớp.\"}");
+            writeError(response, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy phiên thanh toán hoặc token không khớp.");
             return;
         }
 
@@ -71,8 +69,7 @@ public class OnlinePaymentServlet extends HttpServlet {
 
         String path = request.getServletPath();
         if ("/verify-online-payment".equals(path)) {
-            response.setStatus(HttpServletResponse.SC_GONE);
-            response.getWriter().write("{\"success\":false,\"error\":\"Luồng tự xác nhận cũ đã bị vô hiệu hóa. Vui lòng quét QR và chờ ngân hàng xác nhận.\"}");
+            writeError(response, HttpServletResponse.SC_GONE, "Luồng tự xác nhận cũ đã bị vô hiệu hóa. Vui lòng quét QR và chờ ngân hàng xác nhận.");
             return;
         }
 
@@ -81,8 +78,7 @@ public class OnlinePaymentServlet extends HttpServlet {
             String token = request.getParameter("token");
             PaymentIntentView view = onlinePaymentDao.cancelIntent(txCode, token);
             if (view == null) {
-                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-                response.getWriter().write("{\"success\":false,\"error\":\"Không tìm thấy phiên thanh toán để hủy.\"}");
+                writeError(response, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy phiên thanh toán để hủy.");
                 return;
             }
             writeIntentJson(response, view, isSandboxAllowed(request));
@@ -94,8 +90,7 @@ public class OnlinePaymentServlet extends HttpServlet {
             return;
         }
 
-        response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-        response.getWriter().write("{\"success\":false,\"error\":\"Endpoint không tồn tại.\"}");
+        writeError(response, HttpServletResponse.SC_NOT_FOUND, "Endpoint không tồn tại.");
     }
 
     private void handleCreateOrReuse(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -112,15 +107,7 @@ public class OnlinePaymentServlet extends HttpServlet {
             }
         }
 
-        int requestedPoints = 0;
-        try {
-            String pts = request.getParameter("usePoints");
-            if (pts != null && !pts.trim().isEmpty()) {
-                requestedPoints = Integer.parseInt(pts.trim());
-            }
-        } catch (NumberFormatException ignored) {
-            requestedPoints = 0;
-        }
+        int requestedPoints = parseIntSafe(request.getParameter("usePoints"));
 
         try {
             PaymentIntentView view = onlinePaymentDao.createOrReuseIntent(
@@ -137,12 +124,10 @@ public class OnlinePaymentServlet extends HttpServlet {
             );
             writeIntentJson(response, view, isSandboxAllowed(request));
         } catch (IllegalArgumentException e) {
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            response.getWriter().write("{\"success\":false,\"error\":\"" + JsonUtils.escape(e.getMessage()) + "\"}");
+            writeError(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Lỗi khởi tạo thanh toán Online", e);
-            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            response.getWriter().write("{\"success\":false,\"error\":\"Hệ thống đang bận, chưa thể tạo mã thanh toán Online.\"}");
+            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Hệ thống đang bận, chưa thể tạo mã thanh toán Online.");
         }
     }
 
@@ -175,26 +160,39 @@ public class OnlinePaymentServlet extends HttpServlet {
         response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     }
 
+    private static void writeError(HttpServletResponse response, int status, String msg) throws IOException {
+        response.setStatus(status);
+        response.getWriter().write("{\"success\":false,\"error\":\"" + JsonUtils.escape(msg) + "\"}");
+    }
+
+    private static int parseIntSafe(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return 0;
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
     private static void writeIntentJson(HttpServletResponse response, PaymentIntentView view, boolean sandboxEnabled)
             throws IOException {
-        StringBuilder json = new StringBuilder();
-        json.append("{");
-        json.append("\"success\":true,");
-        json.append("\"txCode\":\"").append(JsonUtils.escape(view.txCode)).append("\",");
-        json.append("\"statusToken\":\"").append(JsonUtils.escape(view.statusToken)).append("\",");
-        json.append("\"status\":\"").append(JsonUtils.escape(view.status)).append("\",");
-        json.append("\"amount\":").append(view.amount).append(",");
-        json.append("\"receivedAmount\":").append(view.receivedAmount != null ? view.receivedAmount : "null").append(",");
-        json.append("\"orderId\":").append(view.orderId != null ? view.orderId : "null").append(",");
-        json.append("\"expiresAt\":").append(view.expiresAtMs).append(",");
-        json.append("\"serverNow\":").append(view.serverNowMs).append(",");
-        json.append("\"qrUrl\":\"").append(JsonUtils.escape(view.qrUrl)).append("\",");
-        json.append("\"bankCode\":\"").append(JsonUtils.escape(view.bankCode)).append("\",");
-        json.append("\"bankAccount\":\"").append(JsonUtils.escape(view.bankAccount)).append("\",");
-        json.append("\"bankOwner\":\"").append(JsonUtils.escape(view.bankOwner)).append("\",");
-        json.append("\"reused\":").append(view.reused).append(",");
-        json.append("\"sandboxEnabled\":").append(sandboxEnabled);
-        json.append("}");
-        response.getWriter().write(json.toString());
+        String json = "{"
+                + "\"success\":true,"
+                + "\"txCode\":\"" + JsonUtils.escape(view.txCode) + "\","
+                + "\"statusToken\":\"" + JsonUtils.escape(view.statusToken) + "\","
+                + "\"status\":\"" + JsonUtils.escape(view.status) + "\","
+                + "\"amount\":" + view.amount + ","
+                + "\"receivedAmount\":" + (view.receivedAmount != null ? view.receivedAmount : "null") + ","
+                + "\"orderId\":" + (view.orderId != null ? view.orderId : "null") + ","
+                + "\"expiresAt\":" + view.expiresAtMs + ","
+                + "\"serverNow\":" + view.serverNowMs + ","
+                + "\"qrUrl\":\"" + JsonUtils.escape(view.qrUrl) + "\","
+                + "\"bankCode\":\"" + JsonUtils.escape(view.bankCode) + "\","
+                + "\"bankAccount\":\"" + JsonUtils.escape(view.bankAccount) + "\","
+                + "\"bankOwner\":\"" + JsonUtils.escape(view.bankOwner) + "\","
+                + "\"reused\":" + view.reused + ","
+                + "\"sandboxEnabled\":" + sandboxEnabled
+                + "}";
+        response.getWriter().write(json);
     }
 }

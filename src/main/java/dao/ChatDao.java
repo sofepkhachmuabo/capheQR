@@ -162,31 +162,18 @@ public class ChatDao {
             String cleanName = trimToNull(tenKhachHang, 100);
             String cleanPhone = trimToNull(soDienThoai, 15);
 
-            Query updateQ;
-            if (clearTable) {
-                updateQ = em.createNativeQuery(
-                        "UPDATE PhienChat SET " +
-                        "MaBan = NULL, " +
-                        "TenKhachHang = COALESCE(CAST(?1 AS VARCHAR), TenKhachHang), " +
-                        "SoDienThoai = COALESCE(CAST(?2 AS VARCHAR), SoDienThoai) " +
-                        "WHERE MaTokenPhien = ?3"
-                );
-                updateQ.setParameter(1, cleanName);
-                updateQ.setParameter(2, cleanPhone);
-                updateQ.setParameter(3, token.trim());
-            } else {
-                updateQ = em.createNativeQuery(
-                        "UPDATE PhienChat SET " +
-                        "MaBan = COALESCE(CAST(?1 AS INTEGER), MaBan), " +
-                        "TenKhachHang = COALESCE(CAST(?2 AS VARCHAR), TenKhachHang), " +
-                        "SoDienThoai = COALESCE(CAST(?3 AS VARCHAR), SoDienThoai) " +
-                        "WHERE MaTokenPhien = ?4"
-                );
-                updateQ.setParameter(1, validBanId);
-                updateQ.setParameter(2, cleanName);
-                updateQ.setParameter(3, cleanPhone);
-                updateQ.setParameter(4, token.trim());
-            }
+            Query updateQ = em.createNativeQuery(
+                    "UPDATE PhienChat SET " +
+                    "MaBan = CASE WHEN ?1 THEN NULL ELSE COALESCE(CAST(?2 AS INTEGER), MaBan) END, " +
+                    "TenKhachHang = COALESCE(CAST(?3 AS VARCHAR), TenKhachHang), " +
+                    "SoDienThoai = COALESCE(CAST(?4 AS VARCHAR), SoDienThoai) " +
+                    "WHERE MaTokenPhien = ?5"
+            );
+            updateQ.setParameter(1, clearTable);
+            updateQ.setParameter(2, validBanId);
+            updateQ.setParameter(3, cleanName);
+            updateQ.setParameter(4, cleanPhone);
+            updateQ.setParameter(5, token.trim());
             updateQ.executeUpdate();
             tx.commit();
         } catch (Exception e) {
@@ -327,11 +314,13 @@ public class ChatDao {
 
     /**
      * Tự động gửi tin nhắn trấn an nếu khách đã đợi > 15 giây mà nhân viên chưa phản hồi.
+     * @return true chỉ khi vừa chèn tin nhắn nhắc đợi mới
      */
-    public void checkAndSendWaitAutoReply(int maPhien) {
+    public boolean checkAndSendWaitAutoReply(int maPhien) {
         ensureSchema();
         EntityManager em = JpaUtils.getEntityManager();
         EntityTransaction tx = em.getTransaction();
+        boolean inserted = false;
         try {
             tx.begin();
 
@@ -343,7 +332,7 @@ public class ChatDao {
             List<Object[]> sessionRows = checkSessionQ.getResultList();
             if (sessionRows.isEmpty()) {
                 tx.commit();
-                return;
+                return false;
             }
             Object[] sRow = sessionRows.get(0);
             boolean alreadySent = sRow[0] instanceof Boolean && (Boolean) sRow[0];
@@ -351,7 +340,7 @@ public class ChatDao {
             String status = sRow[2] != null ? String.valueOf(sRow[2]) : "DangMo";
             if (alreadySent || unreadStaff <= 0 || "DaDong".equalsIgnoreCase(status)) {
                 tx.commit();
-                return;
+                return false;
             }
 
             // Kiểm tra tin nhắn KHACH gần nhất có quá 15 giây chưa và sau đó đã có NHANVIEN trả lời chưa
@@ -376,12 +365,15 @@ public class ChatDao {
                 em.createNativeQuery(
                         "UPDATE PhienChat SET DaGuiNhacDoi = TRUE, ChuaDocKhach = ChuaDocKhach + 1 WHERE MaPhien = ?1"
                 ).setParameter(1, maPhien).executeUpdate();
+                inserted = true;
             }
 
             tx.commit();
+            return inserted;
         } catch (Exception e) {
             if (tx.isActive()) tx.rollback();
             LOGGER.log(Level.WARNING, "Lỗi kiểm tra tin nhắn tự động khi khách đợi.", e);
+            return false;
         } finally {
             em.close();
         }
@@ -597,36 +589,49 @@ public class ChatDao {
     }
 
     public int countTotalUnreadForStaff() {
-        ensureSchema();
-        EntityManager em = JpaUtils.getEntityManager();
-        try {
-            Object res = em.createNativeQuery("SELECT COALESCE(SUM(ChuaDocNhanVien), 0) FROM PhienChat").getSingleResult();
-            return res != null ? ((Number) res).intValue() : 0;
-        } catch (Exception e) {
-            return 0;
-        } finally {
-            em.close();
-        }
+        return queryInt("SELECT COALESCE(SUM(ChuaDocNhanVien), 0) FROM PhienChat");
     }
 
     public int countOpenSessions() {
+        return queryInt("SELECT COUNT(*) FROM PhienChat WHERE TrangThai = 'DangMo'");
+    }
+
+    public int getMaxCustomerMessageId() {
+        return queryInt("SELECT COALESCE(MAX(MaTinNhan), 0) FROM TinNhanChat WHERE NguoiGui = 'KHACH'");
+    }
+
+    /**
+     * Truy vấn tóm tắt polling trong 1 native query duy nhất: [maxCustomerMsgId, totalUnread, openCount].
+     */
+    public int[] getPollSummary() {
         ensureSchema();
         EntityManager em = JpaUtils.getEntityManager();
         try {
-            Object res = em.createNativeQuery("SELECT COUNT(*) FROM PhienChat WHERE TrangThai = 'DangMo'").getSingleResult();
-            return res != null ? ((Number) res).intValue() : 0;
+            Object[] row = (Object[]) em.createNativeQuery(
+                    "SELECT " +
+                    "COALESCE((SELECT MAX(MaTinNhan) FROM TinNhanChat WHERE NguoiGui = 'KHACH'), 0), " +
+                    "COALESCE(SUM(ChuaDocNhanVien), 0), " +
+                    "COALESCE(SUM(CASE WHEN TrangThai = 'DangMo' THEN 1 ELSE 0 END), 0) " +
+                    "FROM PhienChat"
+            ).getSingleResult();
+            return new int[]{
+                    row[0] != null ? ((Number) row[0]).intValue() : 0,
+                    row[1] != null ? ((Number) row[1]).intValue() : 0,
+                    row[2] != null ? ((Number) row[2]).intValue() : 0
+            };
         } catch (Exception e) {
-            return 0;
+            LOGGER.log(Level.WARNING, "Lỗi truy vấn tóm tắt polling chat.", e);
+            return new int[]{0, 0, 0};
         } finally {
             em.close();
         }
     }
 
-    public int getMaxCustomerMessageId() {
+    private int queryInt(String sql) {
         ensureSchema();
         EntityManager em = JpaUtils.getEntityManager();
         try {
-            Object res = em.createNativeQuery("SELECT COALESCE(MAX(MaTinNhan), 0) FROM TinNhanChat WHERE NguoiGui = 'KHACH'").getSingleResult();
+            Object res = em.createNativeQuery(sql).getSingleResult();
             return res != null ? ((Number) res).intValue() : 0;
         } catch (Exception e) {
             return 0;

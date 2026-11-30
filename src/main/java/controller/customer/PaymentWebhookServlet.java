@@ -10,9 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import utils.JsonUtils;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
@@ -31,6 +29,9 @@ public class PaymentWebhookServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     private static final Logger LOGGER = Logger.getLogger(PaymentWebhookServlet.class.getName());
     private static final int MAX_BODY_BYTES = 64 * 1024;
+    private static final Pattern JSON_PAIR_PATTERN = Pattern.compile(
+            "\"([A-Za-z0-9_]+)\"\\s*:\\s*(?:\"((?:\\\\.|[^\"\\\\])*)\"|(-?\\d+(?:\\.\\d+)?)|true|false|null)"
+    );
 
     private OnlinePaymentDao onlinePaymentDao;
 
@@ -57,15 +58,13 @@ public class PaymentWebhookServlet extends HttpServlet {
     private void handleSePayWebhook(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String expectedSecret = OnlinePaymentDao.getConfig("PAYMENT_WEBHOOK_SECRET", "");
         if (expectedSecret.isEmpty()) {
-            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-            response.getWriter().write("{\"success\":false,\"error\":\"Webhook secret chưa được cấu hình trên server.\"}");
+            writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Webhook secret chưa được cấu hình trên server.");
             return;
         }
 
         String providedSecret = extractWebhookSecret(request);
         if (providedSecret.isEmpty() || !constantTimeEquals(expectedSecret, providedSecret)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"success\":false,\"error\":\"Xác thực Webhook thất bại.\"}");
+            writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "Xác thực Webhook thất bại.");
             return;
         }
 
@@ -92,15 +91,13 @@ public class PaymentWebhookServlet extends HttpServlet {
             writeConfirmResultJson(response, res);
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Lỗi xử lý SePay Webhook", e);
-            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            response.getWriter().write("{\"success\":false,\"error\":\"Lỗi xử lý giao dịch Webhook.\"}");
+            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi xử lý giao dịch Webhook.");
         }
     }
 
     private void handleSandboxConfirm(HttpServletRequest request, HttpServletResponse response) throws IOException {
         if (!OnlinePaymentServlet.isSandboxAllowed(request)) {
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            response.getWriter().write("{\"success\":false,\"error\":\"Sandbox Simulator bị khóa ngoài môi trường local.\"}");
+            writeError(response, HttpServletResponse.SC_FORBIDDEN, "Sandbox Simulator bị khóa ngoài môi trường local.");
             return;
         }
 
@@ -108,8 +105,7 @@ public class PaymentWebhookServlet extends HttpServlet {
         String token = request.getParameter("token");
         PaymentIntentView intent = onlinePaymentDao.getIntentStatus(txCode, token);
         if (intent == null) {
-            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-            response.getWriter().write("{\"success\":false,\"error\":\"Không tìm thấy phiên thanh toán hoặc token không hợp lệ.\"}");
+            writeError(response, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy phiên thanh toán hoặc token không hợp lệ.");
             return;
         }
 
@@ -132,9 +128,13 @@ public class PaymentWebhookServlet extends HttpServlet {
             writeConfirmResultJson(response, res);
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Lỗi Sandbox Confirm cho " + txCode, e);
-            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            response.getWriter().write("{\"success\":false,\"error\":\"Lỗi mô phỏng xác nhận ngân hàng.\"}");
+            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Lỗi mô phỏng xác nhận ngân hàng.");
         }
+    }
+
+    private static void writeError(HttpServletResponse response, int status, String msg) throws IOException {
+        response.setStatus(status);
+        response.getWriter().write("{\"success\":false,\"error\":\"" + JsonUtils.escape(msg) + "\"}");
     }
 
     private static void writeConfirmResultJson(HttpServletResponse response, WebhookConfirmResult res) throws IOException {
@@ -173,19 +173,11 @@ public class PaymentWebhookServlet extends HttpServlet {
     }
 
     private static String readLimitedBody(HttpServletRequest request) throws IOException {
-        InputStream in = request.getInputStream();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[2048];
-        int total = 0;
-        int read;
-        while ((read = in.read(buf)) != -1) {
-            total += read;
-            if (total > MAX_BODY_BYTES) {
-                throw new IOException("Request body vượt quá giới hạn cho phép.");
-            }
-            out.write(buf, 0, read);
+        byte[] bytes = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
+        if (bytes.length > MAX_BODY_BYTES) {
+            throw new IOException("Request body vượt quá giới hạn cho phép.");
         }
-        return out.toString(StandardCharsets.UTF_8);
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     private static Map<String, String> parseSimpleJsonObject(String json) {
@@ -193,10 +185,7 @@ public class PaymentWebhookServlet extends HttpServlet {
         if (json == null || json.trim().isEmpty()) {
             return map;
         }
-        Pattern pairPattern = Pattern.compile(
-                "\"([A-Za-z0-9_]+)\"\\s*:\\s*(?:\"((?:\\\\.|[^\"\\\\])*)\"|(-?\\d+(?:\\.\\d+)?)|true|false|null)"
-        );
-        Matcher m = pairPattern.matcher(json);
+        Matcher m = JSON_PAIR_PATTERN.matcher(json);
         while (m.find()) {
             String key = m.group(1);
             String strVal = m.group(2);

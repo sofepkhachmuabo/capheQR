@@ -544,32 +544,16 @@ public class OrderDao {
                 cloned.setDrink(d.getDrink());
                 cloned.setSoLuong(d.getSoLuong());
                 cloned.setDonGia(d.getDonGia());
-                String dNote = d.getGhiChu() != null ? d.getGhiChu().trim() : "";
-                if (isTakeawayAddition) {
-                    dNote = dNote.isEmpty() ? "[Mang về]" : "[Mang về] " + dNote;
-                }
-                if (dNote.length() > 255) {
-                    dNote = dNote.substring(0, 252) + "...";
-                }
-                cloned.setGhiChu(dNote);
+                cloned.setGhiChu(appendNote(isTakeawayAddition ? "[Mang về]" : "", d.getGhiChu()));
                 cloned.setOrder(existing);
                 currentDetails.add(cloned);
             }
 
             existing.setTongTien(Math.max(0.0, existing.getTongTien() + addedTotal));
 
-            StringBuilder noteBuilder = new StringBuilder(existing.getGhiChu() != null ? existing.getGhiChu().trim() : "");
             String mergeTag = "[Gộp thêm " + (isTakeawayAddition ? "món mang về: +" : "món: +") + String.format("%,.0f", addedTotal) + "đ]";
-            if (noteBuilder.length() > 0) noteBuilder.append(" ");
-            noteBuilder.append(mergeTag);
-            if (extraNote != null && !extraNote.trim().isEmpty()) {
-                noteBuilder.append(" ").append(extraNote.trim());
-            }
-            String finalNote = noteBuilder.toString();
-            if (finalNote.length() > 255) {
-                finalNote = finalNote.substring(0, 252) + "...";
-            }
-            existing.setGhiChu(finalNote);
+            String combinedExtra = (extraNote != null && !extraNote.trim().isEmpty()) ? (mergeTag + " " + extraNote.trim()) : mergeTag;
+            existing.setGhiChu(appendNote(existing.getGhiChu(), combinedExtra));
 
             if (existing.getCustomer() == null && fallbackCustomer != null) {
                 Customer managedCust = em.find(Customer.class, fallbackCustomer.getMaKhachHang());
@@ -629,7 +613,6 @@ public class OrderDao {
             String staffNote = (staffInfo != null && !staffInfo.trim().isEmpty()) ? " bởi " + staffInfo.trim() : "";
             String transferAmtStr = String.format("%,.0f", transferAmt) + "đ";
 
-            String srcNoteBase = source.getGhiChu() != null ? source.getGhiChu().trim() : "";
             String srcTag;
             if (sourceRemaining <= 0.01) {
                 source.setTongTien(0.0);
@@ -639,20 +622,11 @@ public class OrderDao {
                 source.setTongTien(sourceRemaining);
                 srcTag = "[Chuyển bớt " + transferAmtStr + " sang #HD" + targetOrderId + staffNote + "]";
             }
-            String updatedSrcNote = srcNoteBase.isEmpty() ? srcTag : (srcNoteBase + " " + srcTag);
-            if (updatedSrcNote.length() > 255) {
-                updatedSrcNote = updatedSrcNote.substring(0, 252) + "...";
-            }
-            source.setGhiChu(updatedSrcNote);
+            source.setGhiChu(appendNote(source.getGhiChu(), srcTag));
 
             target.setTongTien(target.getTongTien() + transferAmt);
-            String tgtNoteBase = target.getGhiChu() != null ? target.getGhiChu().trim() : "";
             String tgtTag = "[Nhận TT " + transferAmtStr + " từ #HD" + sourceOrderId + staffNote + "]";
-            String updatedTgtNote = tgtNoteBase.isEmpty() ? tgtTag : (tgtNoteBase + " " + tgtTag);
-            if (updatedTgtNote.length() > 255) {
-                updatedTgtNote = updatedTgtNote.substring(0, 252) + "...";
-            }
-            target.setGhiChu(updatedTgtNote);
+            target.setGhiChu(appendNote(target.getGhiChu(), tgtTag));
 
             em.merge(source);
             em.merge(target);
@@ -665,5 +639,12 @@ public class OrderDao {
         } finally {
             em.close();
         }
+    }
+
+    private static String appendNote(String base, String extra) {
+        String b = base != null ? base.trim() : "";
+        String e = extra != null ? extra.trim() : "";
+        String combined = b.isEmpty() ? e : (e.isEmpty() ? b : b + " " + e);
+        return combined.length() > 255 ? combined.substring(0, 252) + "..." : combined;
     }
 }

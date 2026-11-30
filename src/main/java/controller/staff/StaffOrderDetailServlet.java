@@ -14,7 +14,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -58,16 +57,9 @@ public class StaffOrderDetailServlet extends HttpServlet {
 
                 // Lấy danh sách các hóa đơn đang mở khác để phục vụ chuyển tiền thanh toán chung
                 List<Order> activeList = orderDao.findActiveOrders(0, 100);
-                List<Order> otherActiveOrders = new ArrayList<>();
-                if (activeList != null) {
-                    for (Order ao : activeList) {
-                        if (ao.getMaHoaDon() != order.getMaHoaDon()
-                                && !"DaHuy".equals(ao.getTrangThai())
-                                && !"DaThanhToan".equals(ao.getTrangThai())) {
-                            otherActiveOrders.add(ao);
-                        }
-                    }
-                }
+                List<Order> otherActiveOrders = activeList == null
+                        ? List.of()
+                        : activeList.stream().filter(ao -> ao.getMaHoaDon() != order.getMaHoaDon()).toList();
                 request.setAttribute("otherActiveOrders", otherActiveOrders);
 
                 request.getRequestDispatcher("/staff/order-detail.jsp").forward(request, response);
@@ -77,7 +69,7 @@ public class StaffOrderDetailServlet extends HttpServlet {
                 response.sendRedirect(request.getContextPath() + "/staff/orders");
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            LOGGER.log(Level.SEVERE, "Lỗi tải chi tiết đơn hàng id=" + idStr, e);
             response.sendRedirect(request.getContextPath() + "/staff/orders");
         }
     }
@@ -182,8 +174,8 @@ public class StaffOrderDetailServlet extends HttpServlet {
                     session.setAttribute("orderError", "Không tìm thấy đơn hàng #" + orderId);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
-                session.setAttribute("orderError", "Có lỗi xảy ra: " + e.getMessage());
+                LOGGER.log(Level.SEVERE, "Lỗi cập nhật đơn hàng #" + idStr, e);
+                session.setAttribute("orderError", "Có lỗi xảy ra khi cập nhật đơn hàng. Vui lòng thử lại.");
             }
         }
 
