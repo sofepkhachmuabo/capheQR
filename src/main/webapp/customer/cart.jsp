@@ -1,10 +1,14 @@
 <%@ page contentType="text/html;charset=UTF-8" language="java" pageEncoding="UTF-8" %>
     <%@ taglib prefix="c" uri="jakarta.tags.core" %>
         <%@ taglib prefix="fmt" uri="jakarta.tags.fmt" %>
-            <% // Bảo vệ: Nếu truy cập trực tiếp file JSP thay vì qua Servlet /cart if
-                (request.getAttribute("menuMode")==null) { String qs=request.getQueryString();
-                response.sendRedirect(request.getContextPath() + "/cart" + (qs !=null && !qs.isEmpty() ? "?" + qs : ""
-                )); return; } %>
+<%
+    // Bảo vệ: Nếu truy cập trực tiếp file JSP thay vì qua Servlet /cart
+    if (request.getAttribute("menuMode") == null) {
+        String qs = request.getQueryString();
+        response.sendRedirect(request.getContextPath() + "/cart" + (qs != null && !qs.isEmpty() ? "?" + qs : ""));
+        return;
+    }
+%>
                 <!DOCTYPE html>
                 <html lang="vi">
 
