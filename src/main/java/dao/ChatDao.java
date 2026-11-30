@@ -97,6 +97,7 @@ public class ChatDao {
                 em.createNativeQuery("ALTER TABLE PhienChat ADD COLUMN IF NOT EXISTS DaGuiNhacDoi BOOLEAN NOT NULL DEFAULT FALSE").executeUpdate();
                 em.createNativeQuery("ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS PhuongThucThanhToan VARCHAR(20) DEFAULT 'TienMat'").executeUpdate();
                 em.createNativeQuery("ALTER TABLE HoaDon ADD COLUMN IF NOT EXISTS TrangThaiThanhToan VARCHAR(30) DEFAULT 'ChuaThanhToan'").executeUpdate();
+                em.createNativeQuery("ALTER TABLE ChiTietHoaDon ADD COLUMN IF NOT EXISTS SizeNuoc VARCHAR(10)").executeUpdate();
 
                 em.createNativeQuery("CREATE INDEX IF NOT EXISTS IX_PhienChat_CapNhatLuc ON PhienChat(CapNhatLuc DESC)").executeUpdate();
                 em.createNativeQuery("CREATE INDEX IF NOT EXISTS IX_PhienChat_TrangThai ON PhienChat(TrangThai)").executeUpdate();

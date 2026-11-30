@@ -327,7 +327,12 @@
                             <c:forEach var="detail" items="${order.orderDetails}">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <div style="max-width: 70%;">
-                                        <span class="fw-semibold" style="color: var(--text-main);">${detail.drink.tenSanPham}</span>
+                                        <span class="fw-semibold" style="color: var(--text-main);">
+                                            ${detail.drink.tenSanPham}
+                                            <c:if test="${detail.sizeNuoc == 'M' || detail.sizeNuoc == 'L'}">
+                                                <span class="badge ${detail.sizeNuoc == 'L' ? 'bg-warning text-dark' : 'bg-light text-dark border'} rounded-pill ms-1" style="font-size: 0.72rem;">Size ${detail.sizeNuoc}</span>
+                                            </c:if>
+                                        </span>
                                         <c:if test="${not empty detail.ghiChu}">
                                             <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill ms-1" style="font-size: 0.7rem;"><c:out value="${detail.ghiChu}" /></span>
                                         </c:if>

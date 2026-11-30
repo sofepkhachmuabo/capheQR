@@ -4,6 +4,7 @@ import entity.Table;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.Query;
+import utils.DrinkSizeUtils;
 import utils.JpaUtils;
 
 import java.math.BigDecimal;
@@ -71,11 +72,13 @@ public class OnlinePaymentDao {
         final int drinkId;
         final int qty;
         final double unitPrice;
+        final String sizeNuoc;
 
-        CartLine(int drinkId, int qty, double unitPrice) {
+        CartLine(int drinkId, int qty, double unitPrice, String sizeNuoc) {
             this.drinkId = drinkId;
             this.qty = qty;
             this.unitPrice = unitPrice;
+            this.sizeNuoc = sizeNuoc;
         }
     }
 
@@ -188,7 +191,7 @@ public class OnlinePaymentDao {
     }
 
     /**
-     * Tạo mới hoặc tái sử dụng phiên chờ thanh toán Online (chống tạo 2 mã QR gây x2 tiền).
+     * Tạo mới hoặc tái sử dụng phiên chờ thanh toán Online (tương thích chữ ký cũ, mặc định size M cho món đơn).
      */
     public PaymentIntentView createOrReuseIntent(
             String rawIdempotencyKey,
@@ -201,6 +204,28 @@ public class OnlinePaymentDao {
             int requestedPoints,
             String[] drinkIds,
             String[] quantities) {
+        return createOrReuseIntent(
+                rawIdempotencyKey, rawCustomerName, rawCustomerPhone, rawNote,
+                isQrMode, rawOrderType, rawTableIdOrCode, requestedPoints,
+                drinkIds, quantities, null
+        );
+    }
+
+    /**
+     * Tạo mới hoặc tái sử dụng phiên chờ thanh toán Online (chống tạo 2 mã QR gây x2 tiền), hỗ trợ Size M/L.
+     */
+    public PaymentIntentView createOrReuseIntent(
+            String rawIdempotencyKey,
+            String rawCustomerName,
+            String rawCustomerPhone,
+            String rawNote,
+            boolean isQrMode,
+            String rawOrderType,
+            String rawTableIdOrCode,
+            int requestedPoints,
+            String[] drinkIds,
+            String[] quantities,
+            String[] sizes) {
 
         ensureSchema();
 
@@ -216,8 +241,9 @@ public class OnlinePaymentDao {
             throw new IllegalArgumentException("Giỏ hàng trống hoặc không hợp lệ.");
         }
 
-        // Gộp và sắp xếp món theo MaSanPham (deterministic)
-        Map<Integer, Integer> mergedQtyByDrink = new TreeMap<>();
+        // Gộp và sắp xếp món theo (MaSanPham, Size) một cách deterministic
+        Map<String, Integer> mergedQtyByKey = new TreeMap<>();
+        Map<Integer, Boolean> uniqueDrinkIds = new TreeMap<>();
         for (int i = 0; i < drinkIds.length; i++) {
             Integer dId = parseIntSafe(drinkIds[i]);
             Integer qty = parseIntSafe(quantities[i]);
@@ -227,9 +253,15 @@ public class OnlinePaymentDao {
             if (qty > 999) {
                 throw new IllegalArgumentException("Số lượng mỗi món không hợp lệ.");
             }
-            mergedQtyByDrink.merge(dId, qty, Integer::sum);
+            String rawSz = (sizes != null && i < sizes.length) ? sizes[i] : null;
+            String normSz = DrinkSizeUtils.SIZE_L.equalsIgnoreCase(rawSz != null ? rawSz.trim() : "")
+                    ? DrinkSizeUtils.SIZE_L
+                    : DrinkSizeUtils.SIZE_M;
+            String lineKey = String.format(Locale.ROOT, "%09d:%s", dId, normSz);
+            mergedQtyByKey.merge(lineKey, qty, Integer::sum);
+            uniqueDrinkIds.put(dId, Boolean.TRUE);
         }
-        if (mergedQtyByDrink.isEmpty()) {
+        if (mergedQtyByKey.isEmpty()) {
             throw new IllegalArgumentException("Giỏ hàng của bạn không có món hợp lệ.");
         }
 
@@ -256,38 +288,59 @@ public class OnlinePaymentDao {
             tx.begin();
 
             // 1. Nạp danh sách món đang bán trong 1 truy vấn (chống N+1)
-            List<Integer> idList = new ArrayList<>(mergedQtyByDrink.keySet());
+            List<Integer> idList = new ArrayList<>(uniqueDrinkIds.keySet());
             @SuppressWarnings("unchecked")
             List<Object[]> drinkRows = em.createNativeQuery(
-                    "SELECT MaSanPham, GiaCoBan, TrangThai FROM SanPham WHERE MaSanPham IN :ids"
+                    "SELECT MaSanPham, GiaCoBan, TrangThai, COALESCE(LaCombo, false) FROM SanPham WHERE MaSanPham IN :ids"
             ).setParameter("ids", idList).getResultList();
 
             Map<Integer, Double> priceByDrink = new LinkedHashMap<>();
+            Map<Integer, Boolean> comboByDrink = new LinkedHashMap<>();
             for (Object[] r : drinkRows) {
                 int id = ((Number) r[0]).intValue();
                 double price = ((Number) r[1]).doubleValue();
                 String st = r[2] != null ? String.valueOf(r[2]).trim() : "";
+                boolean isCombo = r[3] != null && Boolean.parseBoolean(String.valueOf(r[3]));
                 if ("DangBan".equals(st) && price >= 0) {
                     priceByDrink.put(id, price);
+                    comboByDrink.put(id, isCombo);
                 }
             }
 
-            List<CartLine> validLines = new ArrayList<>();
-            double subtotal = 0.0;
-            StringBuilder snapshotBuilder = new StringBuilder();
-            for (Map.Entry<Integer, Integer> entry : mergedQtyByDrink.entrySet()) {
-                Double unitPrice = priceByDrink.get(entry.getKey());
-                if (unitPrice == null) {
+            // Gộp lại lần nữa nếu là Combo (Combo luôn không có size, tránh tách dòng)
+            Map<String, CartLine> groupedLines = new LinkedHashMap<>();
+            for (Map.Entry<String, Integer> entry : mergedQtyByKey.entrySet()) {
+                String[] parts = entry.getKey().split(":");
+                int dId = Integer.parseInt(parts[0]);
+                String reqSize = parts[1];
+                Double basePrice = priceByDrink.get(dId);
+                if (basePrice == null) {
                     continue;
                 }
+                boolean isCombo = Boolean.TRUE.equals(comboByDrink.get(dId));
+                String normalizedSize = DrinkSizeUtils.normalizeSize(reqSize, isCombo);
+                double unitPrice = DrinkSizeUtils.calculateUnitPrice(basePrice, normalizedSize, isCombo);
                 int qty = entry.getValue();
-                validLines.add(new CartLine(entry.getKey(), qty, unitPrice));
-                subtotal += unitPrice * qty;
+                String finalKey = dId + ":" + (normalizedSize != null ? normalizedSize : "");
+                CartLine prev = groupedLines.get(finalKey);
+                if (prev == null) {
+                    groupedLines.put(finalKey, new CartLine(dId, qty, unitPrice, normalizedSize));
+                } else {
+                    groupedLines.put(finalKey, new CartLine(dId, prev.qty + qty, unitPrice, normalizedSize));
+                }
+            }
+
+            List<CartLine> validLines = new ArrayList<>(groupedLines.values());
+            double subtotal = 0.0;
+            StringBuilder snapshotBuilder = new StringBuilder();
+            for (CartLine cl : validLines) {
+                subtotal += cl.unitPrice * cl.qty;
                 if (snapshotBuilder.length() > 0) {
                     snapshotBuilder.append(";");
                 }
-                snapshotBuilder.append(entry.getKey()).append(":").append(qty).append(":")
-                        .append(String.format(Locale.US, "%.2f", unitPrice));
+                snapshotBuilder.append(cl.drinkId).append(":").append(cl.qty).append(":")
+                        .append(String.format(Locale.US, "%.2f", cl.unitPrice)).append(":")
+                        .append(cl.sizeNuoc != null ? cl.sizeNuoc : "");
             }
             if (validLines.isEmpty()) {
                 throw new IllegalArgumentException("Giỏ hàng của bạn không có món nào đang bán!");
@@ -743,12 +796,13 @@ public class OnlinePaymentDao {
 
             for (CartLine l : lines) {
                 em.createNativeQuery(
-                        "INSERT INTO ChiTietHoaDon (SoLuong, DonGia, GhiChu, MaHoaDon, MaSanPham) " +
-                        "VALUES (?1, ?2, '', ?3, ?4)"
+                        "INSERT INTO ChiTietHoaDon (SoLuong, DonGia, SizeNuoc, GhiChu, MaHoaDon, MaSanPham) " +
+                        "VALUES (?1, ?2, ?3, '', ?4, ?5)"
                 ).setParameter(1, l.qty)
                  .setParameter(2, BigDecimal.valueOf(l.unitPrice))
-                 .setParameter(3, newOrderId)
-                 .setParameter(4, l.drinkId)
+                 .setParameter(3, l.sizeNuoc)
+                 .setParameter(4, newOrderId)
+                 .setParameter(5, l.drinkId)
                  .executeUpdate();
             }
 
@@ -883,8 +937,9 @@ public class OnlinePaymentDao {
             int drinkId = Integer.parseInt(cols[0].trim());
             int qty = Integer.parseInt(cols[1].trim());
             double unitPrice = Double.parseDouble(cols[2].trim());
+            String sizeNuoc = (cols.length >= 4 && !cols[3].trim().isEmpty()) ? cols[3].trim() : null;
             if (drinkId > 0 && qty > 0 && unitPrice >= 0) {
-                lines.add(new CartLine(drinkId, qty, unitPrice));
+                lines.add(new CartLine(drinkId, qty, unitPrice, sizeNuoc));
             }
         }
         return lines;

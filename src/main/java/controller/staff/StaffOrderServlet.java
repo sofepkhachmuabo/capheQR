@@ -187,13 +187,25 @@ public class StaffOrderServlet extends HttpServlet {
                 for (int dIdx = 0; dIdx < o.getOrderDetails().size(); dIdx++) {
                     entity.OrderDetail d = o.getOrderDetails().get(dIdx);
                     String drinkName = d.getDrink() != null ? d.getDrink().getTenSanPham() : "N/A";
+                    String sizeNuoc = d.getSizeNuoc();
+                    boolean hasSize = "M".equalsIgnoreCase(sizeNuoc) || "L".equalsIgnoreCase(sizeNuoc);
+                    String sizeUpper = hasSize ? sizeNuoc.toUpperCase() : "";
                     
                     if (dIdx > 0) itemsSummary.append(", ");
                     itemsSummary.append(d.getSoLuong()).append("x ").append(drinkName);
+                    if (hasSize) {
+                        itemsSummary.append(" (Size ").append(sizeUpper).append(")");
+                    }
 
                     itemsHtml.append("<div class='d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom'>")
                              .append("<div>")
-                             .append("<div class='fw-bold text-dark'>").append(escapeJson(drinkName)).append("</div>")
+                             .append("<div class='fw-bold text-dark'>").append(escapeJson(drinkName));
+                    if (hasSize) {
+                        String badgeCls = "L".equals(sizeUpper) ? "bg-warning text-dark" : "bg-light text-dark border";
+                        itemsHtml.append(" <span class='badge ").append(badgeCls).append(" rounded-pill ms-1' style='font-size:0.72rem;'>Size ")
+                                 .append(escapeJson(sizeUpper)).append("</span>");
+                    }
+                    itemsHtml.append("</div>")
                              .append("<small class='text-muted'>").append((long)d.getDonGia()).append(" đ x ").append(d.getSoLuong()).append("</small>");
                     if (d.getGhiChu() != null && !d.getGhiChu().isEmpty()) {
                         itemsHtml.append("<br><small class='text-danger fst-italic'>Note: ").append(escapeJson(d.getGhiChu())).append("</small>");

@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import utils.DrinkSizeUtils;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -76,11 +77,13 @@ public class PlaceOrderServlet extends HttpServlet {
         // 2. Nhận thông tin giỏ hàng
         String[] drinkIds = request.getParameterValues("drinkIds");
         String[] quantities = request.getParameterValues("quantities");
+        String[] sizes = request.getParameterValues("sizes");
 
         // Kiểm tra hợp lệ dữ liệu cơ bản
         if (customerName == null || customerPhone == null ||
             drinkIds == null || drinkIds.length == 0 ||
-            quantities == null || drinkIds.length != quantities.length) {
+            quantities == null || drinkIds.length != quantities.length ||
+            (sizes != null && sizes.length != drinkIds.length)) {
 
             session.setAttribute("orderError", "Thông tin đặt món hoặc giỏ hàng không hợp lệ!");
             response.sendRedirect(redirectMenuUrl);
@@ -210,15 +213,20 @@ public class PlaceOrderServlet extends HttpServlet {
 
                 Drink drink = drinkDao.findById(drinkId);
                 if (drink != null && "DangBan".equals(drink.getTrangThai())) {
+                    String rawSize = (sizes != null && i < sizes.length) ? sizes[i] : null;
+                    String normalizedSize = DrinkSizeUtils.normalizeSize(rawSize, drink.isLaCombo());
+                    double unitPrice = DrinkSizeUtils.calculateUnitPrice(drink.getGiaCoBan(), normalizedSize, drink.isLaCombo());
+
                     OrderDetail detail = new OrderDetail();
                     detail.setDrink(drink);
                     detail.setSoLuong(qty);
-                    detail.setDonGia(drink.getGiaCoBan());
+                    detail.setDonGia(unitPrice);
+                    detail.setSizeNuoc(normalizedSize);
                     detail.setGhiChu("");
                     detail.setOrder(order);
                     
                     details.add(detail);
-                    totalAmount += drink.getGiaCoBan() * qty;
+                    totalAmount += unitPrice * qty;
                 }
             }
 
