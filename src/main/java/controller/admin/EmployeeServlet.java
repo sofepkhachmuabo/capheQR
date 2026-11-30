@@ -171,7 +171,7 @@ public class EmployeeServlet extends HttpServlet {
         User newUser = new User(hoTen, email, soDienThoai, matKhau, trangThai, role);
         newUser.setHinhAnh(hinhAnh);
 
-        String validationError = validateEmployee(hoTen, email, matKhau, role, null, true);
+        String validationError = validateEmployee(hoTen, email, matKhau, hinhAnh, role, null, true);
         if (validationError != null) {
             request.setAttribute("errorMessage", validationError);
             request.setAttribute("selectedEmployee", newUser);
@@ -226,7 +226,7 @@ public class EmployeeServlet extends HttpServlet {
         user.setTrangThai(trangThai);
         user.setRole(role);
 
-        String validationError = validateEmployee(hoTen, email, matKhau, role, id, false);
+        String validationError = validateEmployee(hoTen, email, matKhau, hinhAnh, role, id, false);
         if (validationError != null) {
             request.setAttribute("errorMessage", validationError);
             request.setAttribute("selectedEmployee", user);
@@ -266,7 +266,7 @@ public class EmployeeServlet extends HttpServlet {
         }
     }
 
-    private String validateEmployee(String hoTen, String email, String matKhau, Role role,
+    private String validateEmployee(String hoTen, String email, String matKhau, String hinhAnh, Role role,
                                     Integer excludeUserId, boolean isInsert) {
         if (hoTen == null || hoTen.isEmpty()) {
             return "Họ tên nhân viên không được để trống!";
@@ -276,6 +276,10 @@ public class EmployeeServlet extends HttpServlet {
         }
         if (isInsert && (matKhau == null || matKhau.trim().isEmpty())) {
             return "Mật khẩu không được để trống khi tạo tài khoản mới!";
+        }
+        String imageError = utils.ImageValidationUtils.validateImageReference(hinhAnh);
+        if (imageError != null) {
+            return imageError;
         }
         if (role == null) {
             return "Vui lòng chọn vai trò hợp lệ!";

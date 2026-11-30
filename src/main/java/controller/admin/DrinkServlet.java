@@ -2,8 +2,10 @@ package controller.admin;
 
 import dao.CategoryDao;
 import dao.DrinkDao;
+import dao.SeasonalConfigDao;
 import entity.Category;
 import entity.Drink;
+import entity.SeasonalConfig;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import jakarta.servlet.ServletException;
@@ -11,6 +13,8 @@ import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import service.ComboService;
 import utils.JpaUtils;
 
 import java.io.IOException;
@@ -21,6 +25,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
@@ -36,11 +41,15 @@ public class DrinkServlet extends HttpServlet {
 
     private DrinkDao drinkDao;
     private CategoryDao categoryDao;
+    private ComboService comboService;
+    private SeasonalConfigDao seasonalConfigDao;
 
     @Override
     public void init() throws ServletException {
         drinkDao = new DrinkDao();
         categoryDao = new CategoryDao();
+        comboService = new ComboService();
+        seasonalConfigDao = new SeasonalConfigDao();
     }
 
     @Override
@@ -102,6 +111,24 @@ public class DrinkServlet extends HttpServlet {
                 case "update":
                     updateDrink(request, response);
                     break;
+                case "save-category":
+                    saveCategory(request, response);
+                    break;
+                case "delete-category":
+                    deleteCategory(request, response);
+                    break;
+                case "save-combo":
+                    saveCombo(request, response);
+                    break;
+                case "delete-combo":
+                    deleteCombo(request, response);
+                    break;
+                case "save-seasonal-config":
+                    saveSeasonalConfig(request, response);
+                    break;
+                case "toggle-seasonal":
+                    toggleSeasonal(request, response);
+                    break;
                 default:
                     listDrinks(request, response);
                     break;
@@ -112,23 +139,252 @@ public class DrinkServlet extends HttpServlet {
         }
     }
 
-    // Hiển thị danh sách danh mục kèm số lượng món (1 lượt duyệt, không N+1)
+    // Hiển thị danh sách danh mục tích hợp Quản lý Combo & Nước Theo Mùa / Sự Kiện (không tách trang riêng)
     private void listCategories(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
         List<Category> categories = categoryDao.findAll();
-        List<Drink> drinks = drinkDao.findAll();
+        List<Drink> allDrinks = drinkDao.findAll();
+        List<Drink> singleDrinks = new ArrayList<>();
+        List<Drink> combos = new ArrayList<>();
         Map<Integer, Long> drinkCountByCategory = new HashMap<>();
 
-        for (Drink d : drinks) {
+        List<Drink> activeDrinks = new ArrayList<>();
+        for (Drink d : allDrinks) {
             if (d.getCategory() != null) {
                 int catId = d.getCategory().getMaDanhMuc();
                 drinkCountByCategory.put(catId, drinkCountByCategory.getOrDefault(catId, 0L) + 1L);
             }
+            if (d.isLaCombo()) {
+                combos.add(d);
+            } else if ("DangBan".equals(d.getTrangThai())) {
+                singleDrinks.add(d);
+            }
+            if ("DangBan".equals(d.getTrangThai())) {
+                activeDrinks.add(d);
+            }
         }
 
+        Integer editCatId = parseIntSafe(request.getParameter("editCatId"));
+        if (editCatId != null) {
+            request.setAttribute("editingCategory", categoryDao.findById(editCatId));
+        }
+
+        Integer editComboId = parseIntSafe(request.getParameter("editComboId"));
+        if (editComboId != null) {
+            Drink editingCombo = drinkDao.findByIdWithCombo(editComboId);
+            if (editingCombo != null && editingCombo.isLaCombo()) {
+                request.setAttribute("editingCombo", editingCombo);
+                Map<Integer, Integer> editComboQtyMap = new LinkedHashMap<>();
+                if (editingCombo.getComboItems() != null) {
+                    editingCombo.getComboItems().forEach(ci -> {
+                        if (ci.getChildDrink() != null) {
+                            editComboQtyMap.put(ci.getChildDrink().getMaSanPham(), ci.getSoLuong());
+                        }
+                    });
+                }
+                request.setAttribute("editingComboQtyMap", editComboQtyMap);
+            }
+        }
+
+        SeasonalConfig seasonalConfig = seasonalConfigDao.getActiveConfig();
+
         request.setAttribute("categories", categories);
+        request.setAttribute("allDrinks", activeDrinks);
+        request.setAttribute("singleDrinks", singleDrinks);
+        request.setAttribute("combos", combos);
         request.setAttribute("drinkCountByCategory", drinkCountByCategory);
+        request.setAttribute("seasonalConfig", seasonalConfig);
         request.getRequestDispatcher("/admin/categories.jsp").forward(request, response);
+    }
+
+    private void saveCategory(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession();
+        Integer id = parseIntSafe(request.getParameter("categoryId"));
+        String name = request.getParameter("tenDanhMuc");
+        String desc = request.getParameter("moTa");
+        String type = request.getParameter("loaiDanhMuc");
+        Integer order = parseIntSafe(request.getParameter("thuTu"));
+
+        String trimmedName = name != null ? name.trim() : "";
+        String trimmedType = (type != null && ("Combo".equals(type.trim()) || "TheoMua".equals(type.trim())))
+                ? type.trim()
+                : "Thuong";
+
+        try {
+            if (trimmedName.isEmpty() || trimmedName.length() > 100) {
+                throw new IllegalArgumentException("Tên danh mục phải từ 1 đến 100 ký tự.");
+            }
+            Category dup = categoryDao.findByNameIgnoreCase(trimmedName);
+            if (dup != null && (id == null || dup.getMaDanhMuc() != id)) {
+                throw new IllegalArgumentException("Danh mục '" + trimmedName + "' đã tồn tại.");
+            }
+            if (id == null) {
+                categoryDao.create(new Category(
+                        trimmedName,
+                        desc != null ? desc.trim() : null,
+                        trimmedType,
+                        order != null ? order : 0
+                ));
+                session.setAttribute("categorySuccess", "Đã thêm danh mục mới '" + trimmedName + "'!");
+            } else {
+                Category existing = categoryDao.findById(id);
+                if (existing == null) {
+                    throw new IllegalArgumentException("Không tìm thấy danh mục cần sửa.");
+                }
+                existing.setTenDanhMuc(trimmedName);
+                existing.setMoTa(desc != null ? desc.trim() : null);
+                existing.setLoaiDanhMuc(trimmedType);
+                existing.setThuTu(order != null ? order : 0);
+                categoryDao.update(existing);
+                session.setAttribute("categorySuccess", "Đã cập nhật danh mục '" + trimmedName + "'!");
+            }
+        } catch (IllegalArgumentException iae) {
+            session.setAttribute("categoryError", iae.getMessage());
+        } catch (Exception ex) {
+            LOGGER.log(Level.SEVERE, "Lỗi lưu danh mục", ex);
+            session.setAttribute("categoryError", "Không thể lưu danh mục. Vui lòng thử lại.");
+        }
+        response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories");
+    }
+
+    private void deleteCategory(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession();
+        Integer id = parseIntSafe(request.getParameter("categoryId"));
+        try {
+            if (id == null) {
+                throw new IllegalArgumentException("Mã danh mục cần xóa không hợp lệ.");
+            }
+            categoryDao.delete(id);
+            session.setAttribute("categorySuccess", "Đã xóa danh mục thành công!");
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            session.setAttribute("categoryError", ex.getMessage());
+        } catch (Exception ex) {
+            LOGGER.log(Level.SEVERE, "Lỗi xóa danh mục id=" + id, ex);
+            session.setAttribute("categoryError", "Không thể xóa danh mục này.");
+        }
+        response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories");
+    }
+
+    private void saveCombo(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession();
+        try {
+            Integer comboId = parseIntSafe(request.getParameter("comboId"));
+            String name = request.getParameter("tenSanPham");
+            Integer categoryId = parseIntSafe(request.getParameter("maDanhMuc"));
+            String priceStr = request.getParameter("giaCoBan");
+            String image = request.getParameter("hinhAnh");
+            String desc = request.getParameter("moTa");
+            String status = request.getParameter("trangThai");
+            boolean seasonal = "true".equalsIgnoreCase(request.getParameter("noiBatTheoMua"))
+                    || "on".equalsIgnoreCase(request.getParameter("noiBatTheoMua"));
+            String eventLabel = request.getParameter("nhanSuKien");
+            Integer seasonalOrder = parseIntSafe(request.getParameter("thuTuTheoMua"));
+
+            if (categoryId == null) {
+                throw new IllegalArgumentException("Vui lòng chọn danh mục cho combo.");
+            }
+            double price;
+            try {
+                price = priceStr != null ? Double.parseDouble(priceStr.trim()) : -1;
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Giá bán combo không hợp lệ.");
+            }
+
+            String[] childIds = request.getParameterValues("childDrinkId");
+            String[] childQtys = request.getParameterValues("childQty");
+            Map<Integer, Integer> childQtyMap = new LinkedHashMap<>();
+            if (childIds != null && childQtys != null) {
+                for (int i = 0; i < childIds.length && i < childQtys.length; i++) {
+                    Integer cid = parseIntSafe(childIds[i]);
+                    Integer qty = parseIntSafe(childQtys[i]);
+                    if (cid != null && qty != null && qty > 0) {
+                        childQtyMap.merge(cid, qty, Integer::sum);
+                    }
+                }
+            }
+
+            Drink saved = comboService.saveCombo(
+                    comboId, name, categoryId, price, image, desc, status,
+                    seasonal, eventLabel, seasonalOrder != null ? seasonalOrder : 0, childQtyMap
+            );
+            session.setAttribute("categorySuccess",
+                    (comboId == null ? "Đã tạo combo mới '" : "Đã cập nhật combo '") + saved.getTenSanPham() + "'!");
+        } catch (IllegalArgumentException iae) {
+            session.setAttribute("categoryError", iae.getMessage());
+        } catch (Exception ex) {
+            LOGGER.log(Level.SEVERE, "Lỗi lưu combo tại màn hình Danh mục", ex);
+            session.setAttribute("categoryError", "Không thể lưu combo. Vui lòng thử lại.");
+        }
+        response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories#comboSection");
+    }
+
+    private void deleteCombo(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession();
+        Integer comboId = parseIntSafe(request.getParameter("comboId"));
+        try {
+            if (comboId == null) {
+                throw new IllegalArgumentException("Mã combo không hợp lệ.");
+            }
+            drinkDao.delete(comboId);
+            session.setAttribute("categorySuccess", "Đã xóa combo thành công!");
+        } catch (Exception ex) {
+            LOGGER.log(Level.WARNING, "Không thể xóa combo id=" + comboId, ex);
+            session.setAttribute("categoryError", "Không thể xóa combo đã phát sinh hóa đơn (bạn có thể chuyển sang Ngừng bán).");
+        }
+        response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories#comboSection");
+    }
+
+    private void saveSeasonalConfig(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession();
+        try {
+            String title = request.getParameter("tieuDeSuKien");
+            String desc = request.getParameter("moTaSuKien");
+            boolean enabled = "true".equalsIgnoreCase(request.getParameter("dangBat"))
+                    || "on".equalsIgnoreCase(request.getParameter("dangBat"));
+            seasonalConfigDao.saveActiveConfig(title, desc, enabled);
+            session.setAttribute("categorySuccess", "Đã cập nhật cấu hình Menu Theo Mùa / Sự Kiện!");
+        } catch (Exception ex) {
+            LOGGER.log(Level.SEVERE, "Lỗi cập nhật cấu hình mùa", ex);
+            session.setAttribute("categoryError", "Không thể lưu cấu hình theo mùa.");
+        }
+        response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories#seasonalSection");
+    }
+
+    private void toggleSeasonal(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        HttpSession session = request.getSession();
+        try {
+            Integer drinkId = parseIntSafe(request.getParameter("drinkId"));
+            boolean highlight = "true".equalsIgnoreCase(request.getParameter("noiBatTheoMua"))
+                    || "on".equalsIgnoreCase(request.getParameter("noiBatTheoMua"));
+            String eventLabel = request.getParameter("nhanSuKien");
+            Integer orderIndex = parseIntSafe(request.getParameter("thuTuTheoMua"));
+
+            if (drinkId == null) {
+                throw new IllegalArgumentException("Mã sản phẩm không hợp lệ.");
+            }
+            Drink updated = comboService.updateSeasonalFlag(
+                    drinkId,
+                    highlight,
+                    eventLabel,
+                    orderIndex != null ? orderIndex : 0
+            );
+            session.setAttribute("categorySuccess",
+                    highlight
+                            ? "Đã đưa '" + updated.getTenSanPham() + "' lên mục Theo Mùa / Event!"
+                            : "Đã gỡ '" + updated.getTenSanPham() + "' khỏi mục Theo Mùa / Event.");
+        } catch (IllegalArgumentException iae) {
+            session.setAttribute("categoryError", iae.getMessage());
+        } catch (Exception ex) {
+            LOGGER.log(Level.SEVERE, "Lỗi cập nhật món theo mùa", ex);
+            session.setAttribute("categoryError", "Không thể cập nhật trạng thái theo mùa.");
+        }
+        response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories#seasonalSection");
     }
 
     // Hiển thị danh sách đồ uống
@@ -237,13 +493,19 @@ public class DrinkServlet extends HttpServlet {
         String catStr = request.getParameter("maDanhMuc");
 
         String trimmedName = name != null ? name.trim() : "";
+        String trimmedImage = image != null ? image.trim() : null;
         target.setTenSanPham(trimmedName);
-        target.setHinhAnh(image != null ? image.trim() : null);
+        target.setHinhAnh(trimmedImage);
         target.setMoTa(desc != null ? desc.trim() : null);
         target.setTrangThai((status != null && !status.trim().isEmpty()) ? status.trim() : "DangBan");
 
         if (trimmedName.isEmpty()) {
             return "Tên món uống không được để trống!";
+        }
+
+        String imageError = utils.ImageValidationUtils.validateImageReference(trimmedImage);
+        if (imageError != null) {
+            return imageError;
         }
 
         double price;
@@ -263,6 +525,16 @@ public class DrinkServlet extends HttpServlet {
             return "Vui lòng chọn danh mục hợp lệ!";
         }
         target.setCategory(category);
+
+        if (request.getParameter("seasonalFieldsPresent") != null) {
+            boolean highlight = "true".equalsIgnoreCase(request.getParameter("noiBatTheoMua"))
+                    || "on".equalsIgnoreCase(request.getParameter("noiBatTheoMua"));
+            String eventLabel = request.getParameter("nhanSuKien");
+            Integer orderIndex = parseIntSafe(request.getParameter("thuTuTheoMua"));
+            target.setNoiBatTheoMua(highlight);
+            target.setNhanSuKien((eventLabel != null && !eventLabel.trim().isEmpty()) ? eventLabel.trim() : null);
+            target.setThuTuTheoMua(orderIndex != null ? Math.max(0, orderIndex) : 0);
+        }
         return null;
     }
 

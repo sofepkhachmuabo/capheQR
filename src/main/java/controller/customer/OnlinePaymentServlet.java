@@ -120,7 +120,8 @@ public class OnlinePaymentServlet extends HttpServlet {
                     tableIdStr,
                     requestedPoints,
                     request.getParameterValues("drinkIds"),
-                    request.getParameterValues("quantities")
+                    request.getParameterValues("quantities"),
+                    request.getParameterValues("sizes")
             );
             writeIntentJson(response, view, isSandboxAllowed(request));
         } catch (IllegalArgumentException e) {

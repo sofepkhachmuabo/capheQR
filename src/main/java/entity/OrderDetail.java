@@ -24,6 +24,9 @@ public class OrderDetail implements Serializable {
     @Column(name = "DonGia", nullable = false)
     private double donGia;
 
+    @Column(name = "SizeNuoc", length = 10)
+    private String sizeNuoc;
+
     @Column(name = "GhiChu", length = 255)
     private String ghiChu;
 
@@ -69,6 +72,14 @@ public class OrderDetail implements Serializable {
 
     public void setDonGia(double donGia) {
         this.donGia = donGia;
+    }
+
+    public String getSizeNuoc() {
+        return sizeNuoc != null ? sizeNuoc.trim() : null;
+    }
+
+    public void setSizeNuoc(String sizeNuoc) {
+        this.sizeNuoc = sizeNuoc;
     }
 
     public String getGhiChu() {

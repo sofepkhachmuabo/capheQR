@@ -97,7 +97,12 @@
                                         </c:choose>
                                     </td>
                                     <td>
-                                        <div class="fw-bold" style="color: var(--text-dark);">${detail.drink.tenSanPham}</div>
+                                        <div class="fw-bold" style="color: var(--text-dark);">
+                                            ${detail.drink.tenSanPham}
+                                            <c:if test="${detail.sizeNuoc == 'M' || detail.sizeNuoc == 'L'}">
+                                                <span class="badge ${detail.sizeNuoc == 'L' ? 'bg-warning text-dark' : 'bg-light text-dark border'} rounded-pill ms-1" style="font-size: 0.72rem;">Size ${detail.sizeNuoc}</span>
+                                            </c:if>
+                                        </div>
                                         <c:if test="${not empty detail.ghiChu}">
                                             <small class="text-danger fw-semibold bg-danger-subtle px-2 py-0.5 rounded border border-danger-subtle" style="font-size: 0.8rem;">
                                                 <i class="bi bi-chat-left-dots me-1"></i>Yêu cầu: ${detail.ghiChu}

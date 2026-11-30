@@ -544,6 +544,7 @@ public class OrderDao {
                 cloned.setDrink(d.getDrink());
                 cloned.setSoLuong(d.getSoLuong());
                 cloned.setDonGia(d.getDonGia());
+                cloned.setSizeNuoc(d.getSizeNuoc());
                 cloned.setGhiChu(appendNote(isTakeawayAddition ? "[Mang về]" : "", d.getGhiChu()));
                 cloned.setOrder(existing);
                 currentDetails.add(cloned);

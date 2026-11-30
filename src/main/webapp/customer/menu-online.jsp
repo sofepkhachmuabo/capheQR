@@ -264,6 +264,15 @@
             transform: scale(1.04);
         }
 
+        .badge-best-seller {
+            background-color: #ffc107;
+            color: #183529;
+            font-weight: 700;
+            font-size: 0.7rem;
+            padding: 5px 10px;
+            letter-spacing: 0.01em;
+        }
+
         @media (max-width: 575.98px) {
             .cow-header {
                 padding-top: 10px !important;
@@ -399,13 +408,134 @@
 
             <div class="d-flex gap-2 overflow-x-auto mt-3 pt-2 pb-1">
                 <button type="button" class="category-pill active" data-category="all" onclick="selectCategory('all', this)">Tất cả</button>
+                <c:if test="${not empty bestSellerDrinks}">
+                    <button type="button" class="category-pill" data-category="best-seller" onclick="selectCategory('best-seller', this)">
+                        <i class="bi bi-fire me-1 text-warning" aria-hidden="true"></i>Best Seller
+                    </button>
+                </c:if>
+                <c:if test="${(seasonalConfig == null || seasonalConfig.dangBat) && not empty seasonalDrinks}">
+                    <button type="button" class="category-pill" data-category="seasonal" onclick="selectCategory('seasonal', this)">
+                        <i class="bi bi-stars me-1 text-warning" aria-hidden="true"></i>Theo mùa / Event
+                    </button>
+                </c:if>
                 <c:forEach var="cat" items="${categories}">
                     <button type="button" class="category-pill" data-category="${cat.maDanhMuc}" onclick="selectCategory('${cat.maDanhMuc}', this)">
-                        ${cat.tenDanhMuc}
+                        <c:out value="${cat.tenDanhMuc}" />
                     </button>
                 </c:forEach>
             </div>
         </div>
+
+        <!-- Mục Best Seller tự động (Top 4 món bán chạy nhất) -->
+        <jsp:include page="common/menu-bestseller-section.jsp" />
+
+        <!-- Mục Đồ Uống Theo Mùa & Sự Kiện (Admin tự chọn đưa lên) -->
+        <c:if test="${(seasonalConfig == null || seasonalConfig.dangBat) && not empty seasonalDrinks}">
+            <section class="glass-panel p-3 p-md-4 mb-4" aria-label="Thực đơn theo mùa và sự kiện"
+                     style="border: 1px solid rgba(181, 131, 90, 0.42); background: linear-gradient(135deg, rgba(255, 249, 240, 0.96) 0%, rgba(255, 255, 255, 0.98) 100%);">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <span class="badge rounded-pill px-3 py-1 mb-1 fw-semibold"
+                              style="background-color: rgba(181, 131, 90, 0.16); color: #7c4d25;">
+                            <i class="bi bi-stars me-1" aria-hidden="true"></i>Nổi Bật Theo Mùa &amp; Sự Kiện
+                        </span>
+                        <h3 class="fw-bold mb-0 h5" style="color: var(--card-text);">
+                            <c:out value="${not empty seasonalConfig && not empty seasonalConfig.tieuDeSuKien ? seasonalConfig.tieuDeSuKien : 'Thực Đơn Theo Mùa & Sự Kiện'}" />
+                        </h3>
+                        <c:if test="${not empty seasonalConfig && not empty seasonalConfig.moTaSuKien}">
+                            <p class="text-muted small mb-0 mt-1"><c:out value="${seasonalConfig.moTaSuKien}" /></p>
+                        </c:if>
+                    </div>
+                    <span class="small fw-semibold px-3 py-1 rounded-pill"
+                          style="background-color: rgba(24, 53, 41, 0.08); color: var(--primary-color);">
+                        ${seasonalDrinks.size()} gợi ý
+                    </span>
+                </div>
+
+                <div class="row g-2 g-sm-3">
+                    <c:forEach var="sDrink" items="${seasonalDrinks}">
+                        <c:set var="sImgUrl" value="${pageContext.request.contextPath}/images/ca-phe-sua.jpg" />
+                        <c:if test="${not empty sDrink.hinhAnh}">
+                            <c:choose>
+                                <c:when test="${sDrink.hinhAnh.startsWith('http') || sDrink.hinhAnh.startsWith('data:') || sDrink.hinhAnh.startsWith('/')}">
+                                    <c:set var="sImgUrl" value="${sDrink.hinhAnh}" />
+                                </c:when>
+                                <c:otherwise>
+                                    <c:set var="sImgUrl" value="${pageContext.request.contextPath}/images/${sDrink.hinhAnh}" />
+                                </c:otherwise>
+                            </c:choose>
+                        </c:if>
+                        <div class="col-6 col-md-4 col-lg-3">
+                            <div class="bg-white rounded-4 border p-2 h-100 d-flex flex-column shadow-sm" style="border-color: rgba(181, 131, 90, 0.25) !important;">
+                                <div class="position-relative overflow-hidden rounded-3 mb-2" style="height: 140px; background-color: var(--input-bg);">
+                                    <img src="${sImgUrl}" class="w-100 h-100" style="object-fit: cover;" alt="<c:out value='${sDrink.tenSanPham}' />"
+                                         onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
+                                    <button type="button"
+                                            class="btn-ask-drink"
+                                            data-name="<c:out value='${sDrink.tenSanPham}' escapeXml='true'/>"
+                                            title="Hỏi nhân viên về món này"
+                                            onclick="openChatWithDrink(this.getAttribute('data-name'))">
+                                        <i class="bi bi-chat-dots-fill"></i>
+                                        <span>Hỏi món</span>
+                                    </button>
+                                    <div class="position-absolute top-0 start-0 p-2 d-flex flex-wrap gap-1" style="z-index: 2; max-width: calc(100% - 96px);">
+                                        <c:if test="${bestSellerIds != null && bestSellerIds.contains(sDrink.maSanPham)}">
+                                            <span class="badge rounded-pill badge-best-seller shadow-sm">
+                                                <i class="bi bi-fire me-1" aria-hidden="true"></i>Best Seller
+                                            </span>
+                                        </c:if>
+                                        <span class="badge rounded-pill bg-warning text-dark shadow-sm" style="font-size: 0.7rem;">
+                                            <i class="bi bi-stars me-1" aria-hidden="true"></i><c:out value="${not empty sDrink.nhanSuKien ? sDrink.nhanSuKien : 'Theo mùa'}" />
+                                        </span>
+                                        <c:if test="${sDrink.laCombo}">
+                                            <span class="badge rounded-pill bg-success text-white shadow-sm" style="font-size: 0.7rem;">Combo</span>
+                                        </c:if>
+                                    </div>
+                                </div>
+                                <div class="px-1 flex-grow-1 d-flex flex-column justify-content-between">
+                                    <div>
+                                        <h6 class="fw-bold mb-1 text-truncate-2" style="color: var(--card-text);">
+                                            <c:out value="${sDrink.tenSanPham}" />
+                                        </h6>
+                                        <c:if test="${sDrink.laCombo && not empty sDrink.comboItems}">
+                                            <p class="small text-muted mb-2" style="font-size: 0.74rem;">
+                                                <i class="bi bi-box-seam me-1 text-success" aria-hidden="true"></i>
+                                                <c:forEach var="ci" items="${sDrink.comboItems}" varStatus="st">
+                                                    ${ci.soLuong}x <c:out value="${ci.childDrink.tenSanPham}" />${!st.last ? ' + ' : ''}
+                                                </c:forEach>
+                                            </p>
+                                        </c:if>
+                                    </div>
+                                    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-center gap-2 pt-1">
+                                        <div>
+                                            <c:if test="${sDrink.laCombo && not empty sDrink.giaGocCombo && sDrink.giaGocCombo > sDrink.giaCoBan}">
+                                                <small class="text-muted text-decoration-line-through d-block" style="font-size: 0.74rem; line-height: 1;">
+                                                    <fmt:formatNumber value="${sDrink.giaGocCombo}" type="number" maxFractionDigits="0" />đ
+                                                </small>
+                                            </c:if>
+                                            <span class="fw-bold cow-price">
+                                                <fmt:formatNumber value="${sDrink.giaCoBan}" type="currency" currencySymbol="đ" maxFractionDigits="0" />
+                                            </span>
+                                        </div>
+                                        <button type="button"
+                                                data-id="${sDrink.maSanPham}"
+                                                data-name="<c:out value='${sDrink.tenSanPham}' escapeXml='true'/>"
+                                                data-price="${sDrink.giaCoBan}"
+                                                data-combo="${sDrink.laCombo}"
+                                                data-img="<c:out value='${sImgUrl}' escapeXml='true'/>"
+                                                onclick="handleSelectDrinkBtn(this, event)"
+                                                class="btn btn-coffee btn-sm px-3 rounded-pill btn-add-drink-mobile"
+                                                style="min-height: 36px;">
+                                            <i class="bi bi-plus-lg me-1" style="pointer-events: none;"></i><span style="pointer-events: none;">Chọn</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </c:forEach>
+                </div>
+            </section>
+        </c:if>
 
         <!-- Tiêu đề thực đơn -->
         <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
@@ -418,11 +548,15 @@
         <!-- Lưới món ăn full-width (2 cột điện thoại, 3 cột tablet, 4 cột desktop) -->
         <div class="row g-2 g-sm-3" id="drinksGrid">
             <c:forEach var="drink" items="${drinks}">
+                <c:set var="isBestSeller" value="${bestSellerIds != null && bestSellerIds.contains(drink.maSanPham)}" />
                 <div class="col-6 col-md-4 col-lg-3 drink-card-item"
                      data-id="${drink.maSanPham}"
                      data-name="<c:out value='${drink.tenSanPham}' escapeXml='true'/>"
                      data-price="${drink.giaCoBan}"
-                     data-category="${drink.category.maDanhMuc}">
+                     data-category="${not empty drink.category ? drink.category.maDanhMuc : 0}"
+                     data-seasonal="${drink.noiBatTheoMua}"
+                     data-combo="${drink.laCombo}"
+                     data-best-seller="${isBestSeller}">
                     <div class="glass-card d-flex flex-column">
                         <div class="drink-img-wrapper">
                             <button type="button"
@@ -437,33 +571,67 @@
                                 <c:when test="${not empty drink.hinhAnh}">
                                     <c:set var="imgUrl" value="${drink.hinhAnh}" />
                                     <c:if test="${!drink.hinhAnh.startsWith('http') && !drink.hinhAnh.startsWith('data:') && !drink.hinhAnh.startsWith('/')}">
-                                        <c:set var="imgUrl" value="${pageContext.request.contextPath}/admin/images/${drink.hinhAnh}" />
+                                        <c:set var="imgUrl" value="${pageContext.request.contextPath}/images/${drink.hinhAnh}" />
                                     </c:if>
-                                    <img src="${imgUrl}" class="drink-img" alt="${drink.tenSanPham}" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/${drink.hinhAnh}'; if(this.naturalWidth===0){this.src='https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500';}">
+                                    <img src="${imgUrl}" class="drink-img" alt="<c:out value='${drink.tenSanPham}' />" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
                                 </c:when>
                                 <c:otherwise>
-                                    <c:set var="imgUrl" value="https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500" />
-                                    <img src="${imgUrl}" class="drink-img" alt="${drink.tenSanPham}">
+                                    <c:set var="imgUrl" value="${pageContext.request.contextPath}/images/ca-phe-sua.jpg" />
+                                    <img src="${imgUrl}" class="drink-img" alt="<c:out value='${drink.tenSanPham}' />">
                                 </c:otherwise>
                             </c:choose>
+                            <c:if test="${isBestSeller || drink.laCombo || drink.noiBatTheoMua}">
+                                <div class="position-absolute top-0 start-0 p-2 d-flex flex-wrap gap-1" style="z-index: 2; max-width: calc(100% - 96px);">
+                                    <c:if test="${isBestSeller}">
+                                        <span class="badge rounded-pill badge-best-seller shadow-sm">
+                                            <i class="bi bi-fire me-1" aria-hidden="true"></i>Best Seller
+                                        </span>
+                                    </c:if>
+                                    <c:if test="${drink.noiBatTheoMua}">
+                                        <span class="badge rounded-pill ${isBestSeller ? 'bg-light text-dark border' : 'bg-warning text-dark'} shadow-sm" style="font-size: 0.68rem;">
+                                            <i class="bi bi-stars me-1 ${isBestSeller ? 'text-warning' : ''}" aria-hidden="true"></i><c:out value="${not empty drink.nhanSuKien ? drink.nhanSuKien : 'Theo mùa'}" />
+                                        </span>
+                                    </c:if>
+                                    <c:if test="${drink.laCombo}">
+                                        <span class="badge rounded-pill bg-success text-white shadow-sm" style="font-size: 0.68rem;">Combo ưu đãi</span>
+                                    </c:if>
+                                </div>
+                            </c:if>
                         </div>
                         <div class="p-2 p-sm-3 flex-grow-1 d-flex flex-column justify-content-between">
                             <div>
-                                <h5 class="fw-bold mb-1 text-truncate-2 drink-card-title" style="color: var(--card-text); font-size: 1.05rem;">${drink.tenSanPham}</h5>
-                                <p class="text-muted small text-truncate-2 mb-3 drink-card-desc" style="min-height: 38px;">${drink.moTa}</p>
+                                <h5 class="fw-bold mb-1 text-truncate-2 drink-card-title" style="color: var(--card-text); font-size: 1.05rem;"><c:out value="${drink.tenSanPham}" /></h5>
+                                <c:if test="${drink.laCombo && not empty drink.comboItems}">
+                                    <div class="small fw-semibold mb-1 px-2 py-1 rounded-2"
+                                         style="background-color: rgba(24, 53, 41, 0.06); color: var(--primary-color); font-size: 0.74rem;">
+                                        <i class="bi bi-box-seam me-1" aria-hidden="true"></i>
+                                        <c:forEach var="ci" items="${drink.comboItems}" varStatus="st">
+                                            ${ci.soLuong}x <c:out value="${ci.childDrink.tenSanPham}" />${!st.last ? ' + ' : ''}
+                                        </c:forEach>
+                                    </div>
+                                </c:if>
+                                <p class="text-muted small text-truncate-2 mb-3 drink-card-desc" style="min-height: 38px;"><c:out value="${drink.moTa}" /></p>
                             </div>
                             <div class="d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-center mt-auto gap-2">
-                                <span class="fs-5 fw-bold cow-price drink-card-price">
-                                    <fmt:formatNumber value="${drink.giaCoBan}" type="currency" currencySymbol="đ" maxFractionDigits="0"/>
-                                </span>
+                                <div>
+                                    <c:if test="${drink.laCombo && not empty drink.giaGocCombo && drink.giaGocCombo > drink.giaCoBan}">
+                                        <small class="text-muted text-decoration-line-through d-block" style="font-size: 0.75rem; line-height: 1;">
+                                            <fmt:formatNumber value="${drink.giaGocCombo}" type="number" maxFractionDigits="0" />đ
+                                        </small>
+                                    </c:if>
+                                    <span class="fs-5 fw-bold cow-price drink-card-price">
+                                        <fmt:formatNumber value="${drink.giaCoBan}" type="currency" currencySymbol="đ" maxFractionDigits="0"/>
+                                    </span>
+                                </div>
                                 <button type="button"
                                         data-id="${drink.maSanPham}"
                                         data-name="<c:out value='${drink.tenSanPham}' escapeXml='true'/>"
                                         data-price="${drink.giaCoBan}"
+                                        data-combo="${drink.laCombo}"
                                         data-img="<c:out value='${imgUrl}' escapeXml='true'/>"
-                                        onclick="addToCartFromBtn(this, event)"
+                                        onclick="handleSelectDrinkBtn(this, event)"
                                         class="btn btn-coffee btn-sm px-3 rounded-pill btn-add-drink-mobile">
-                                    <i class="bi bi-plus-lg me-1" style="pointer-events: none;"></i><span style="pointer-events: none;">Thêm món</span>
+                                    <i class="bi bi-plus-lg me-1" style="pointer-events: none;"></i><span style="pointer-events: none;">Chọn</span>
                                 </button>
                             </div>
                         </div>
@@ -504,7 +672,10 @@
     <!-- Toast thông báo thêm món (không che nút Chat góc phải dưới) -->
     <div id="menuCartToastContainer" class="toast-container position-fixed bottom-0 start-0 p-3" style="z-index: 1055;"></div>
 
+    <jsp:include page="common/drink-size-modal.jsp" />
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="${pageContext.request.contextPath}/customer/js/customer-cart-helpers.js"></script>
     <script>
         let cart = [];
         let activeCategory = 'all';
@@ -568,26 +739,48 @@
             }, 2600);
         }
 
-        function addToCartFromBtn(btn, event) {
+        function upsertCartItem(payload) {
+            const defaultImg = "${pageContext.request.contextPath}/images/ca-phe-sua.jpg";
+            const item = CowCartHelper.normalizeCartItem(payload, defaultImg);
+            if (!item) return;
+
+            const existingItem = cart.find(c => c.cartKey === item.cartKey);
+            if (existingItem) {
+                existingItem.quantity += item.quantity;
+            } else {
+                cart.push(item);
+            }
+            saveCart();
+            const label = (!item.isCombo && item.size) ? (item.name + " (Size " + item.size + ")") : item.name;
+            showAddedToast(label);
+        }
+
+        function handleSelectDrinkBtn(btn, event) {
             if (event) event.stopPropagation();
             if (!btn) return;
             const button = btn.closest ? (btn.closest("button") || btn) : btn;
             const id = parseInt(button.getAttribute("data-id"), 10);
             const name = button.getAttribute("data-name") || "Món nước";
-            const price = parseFloat(button.getAttribute("data-price")) || 0;
-            const img = button.getAttribute("data-img") || "https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500";
+            const basePrice = parseFloat(button.getAttribute("data-price")) || 0;
+            const isCombo = button.getAttribute("data-combo") === "true";
+            const img = button.getAttribute("data-img") || "${pageContext.request.contextPath}/images/ca-phe-sua.jpg";
             if (isNaN(id) || id <= 0) return;
 
-            const existingItem = cart.find(item => item.id === id);
-            if (existingItem) {
-                existingItem.quantity += 1;
-            } else {
-                cart.push({ id: id, name: name, price: price, img: img, quantity: 1 });
+            if (isCombo) {
+                upsertCartItem({ id: id, name: name, basePrice: basePrice, price: basePrice, isCombo: true, img: img, quantity: 1 });
+                return;
             }
-            saveCart();
-            showAddedToast(name);
+
+            CowCartHelper.SizePicker.open({
+                id: id,
+                name: name,
+                basePrice: basePrice,
+                img: img,
+                onConfirm: upsertCartItem
+            });
         }
-        window.addToCartFromBtn = addToCartFromBtn;
+        window.handleSelectDrinkBtn = handleSelectDrinkBtn;
+        window.addToCartFromBtn = handleSelectDrinkBtn;
 
         function selectCategory(catId, element) {
             activeCategory = catId;
@@ -608,7 +801,22 @@
             items.forEach(item => {
                 const normalizedName = normalizeVi(item.getAttribute("data-name") || "");
                 const category = item.getAttribute("data-category");
-                const matchesCategory = (activeCategory === 'all' || category === activeCategory);
+                const isSeasonal = item.getAttribute("data-seasonal") === "true";
+                const isCombo = item.getAttribute("data-combo") === "true";
+                const isBestSeller = item.getAttribute("data-best-seller") === "true";
+
+                let matchesCategory = false;
+                if (activeCategory === 'all') {
+                    matchesCategory = true;
+                } else if (activeCategory === 'best-seller') {
+                    matchesCategory = isBestSeller;
+                } else if (activeCategory === 'seasonal') {
+                    matchesCategory = isSeasonal;
+                } else if (activeCategory === 'combo') {
+                    matchesCategory = isCombo;
+                } else {
+                    matchesCategory = (category === activeCategory);
+                }
                 const matchesSearch = (searchVal === '' || normalizedName.includes(searchVal));
 
                 if (matchesCategory && matchesSearch) {
@@ -667,7 +875,7 @@
             try {
                 const raw = sessionStorage.getItem("coffee_cart");
                 cart = raw ? JSON.parse(raw) : [];
-                if (!Array.isArray(cart)) cart = [];
+                cart = CowCartHelper.normalizeCartList(cart, "${pageContext.request.contextPath}/images/ca-phe-sua.jpg");
             } catch (e) {
                 cart = [];
             }

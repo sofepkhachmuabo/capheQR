@@ -5,11 +5,13 @@
 <c:set var="currentAction" value="${param.action}" />
 
 <c:set var="isDashboard" value="${currentPath == '/admin/dashboard'}" />
+<c:set var="isChat" value="${currentPath == '/admin/chat'}" />
 <c:set var="isDrinksList" value="${currentPath == '/admin/drinks' && currentView != 'categories' && currentView != 'bestsellers' && currentAction != 'new'}" />
 <c:set var="isCategories" value="${currentPath == '/admin/drinks' && currentView == 'categories'}" />
+<c:set var="isRecipes" value="${currentPath == '/admin/recipes'}" />
 <c:set var="isDrinkBestSellers" value="${currentPath == '/admin/drinks' && currentView == 'bestsellers'}" />
 <c:set var="isDrinkNew" value="${currentPath == '/admin/drinks' && currentAction == 'new'}" />
-<c:set var="isDrinksGroup" value="${currentPath == '/admin/drinks'}" />
+<c:set var="isDrinksGroup" value="${currentPath == '/admin/drinks' || currentPath == '/admin/recipes'}" />
 
 <c:set var="isTablesList" value="${currentPath == '/admin/tables' && currentView != 'qr'}" />
 <c:set var="isTablesQr" value="${currentPath == '/admin/tables' && currentView == 'qr'}" />
@@ -166,7 +168,11 @@
                     </li>
                     <li>
                         <a href="${pageContext.request.contextPath}/admin/drinks?view=categories"
-                           class="nav-sublink ${isCategories ? 'is-active' : ''}">Danh mục đồ uống</a>
+                           class="nav-sublink ${isCategories ? 'is-active' : ''}">Danh mục, Combo &amp; Mùa</a>
+                    </li>
+                    <li>
+                        <a href="${pageContext.request.contextPath}/admin/recipes"
+                           class="nav-sublink ${isRecipes ? 'is-active' : ''}">Công thức nước &amp; NL</a>
                     </li>
                     <li>
                         <a href="${pageContext.request.contextPath}/admin/drinks?action=new"

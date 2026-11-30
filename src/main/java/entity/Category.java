@@ -25,6 +25,12 @@ public class Category implements Serializable {
     @Column(name = "MoTa", length = 255)
     private String moTa;
 
+    @Column(name = "LoaiDanhMuc", nullable = false, length = 30)
+    private String loaiDanhMuc = "Thuong"; // Thuong, Combo, TheoMua
+
+    @Column(name = "ThuTu", nullable = false)
+    private int thuTu = 0;
+
     // Quan hệ 1-N: Một danh mục có nhiều sản phẩm
     @OneToMany(mappedBy = "category", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, fetch = FetchType.LAZY)
     private List<Drink> drinks;
@@ -39,6 +45,13 @@ public class Category implements Serializable {
     public Category(String tenDanhMuc, String moTa) {
         this.tenDanhMuc = tenDanhMuc;
         this.moTa = moTa;
+    }
+
+    public Category(String tenDanhMuc, String moTa, String loaiDanhMuc, int thuTu) {
+        this.tenDanhMuc = tenDanhMuc;
+        this.moTa = moTa;
+        this.loaiDanhMuc = loaiDanhMuc != null ? loaiDanhMuc : "Thuong";
+        this.thuTu = thuTu;
     }
 
     // Getters and Setters
@@ -64,6 +77,22 @@ public class Category implements Serializable {
 
     public void setMoTa(String moTa) {
         this.moTa = moTa;
+    }
+
+    public String getLoaiDanhMuc() {
+        return loaiDanhMuc != null ? loaiDanhMuc.trim() : "Thuong";
+    }
+
+    public void setLoaiDanhMuc(String loaiDanhMuc) {
+        this.loaiDanhMuc = loaiDanhMuc;
+    }
+
+    public int getThuTu() {
+        return thuTu;
+    }
+
+    public void setThuTu(int thuTu) {
+        this.thuTu = thuTu;
     }
 
     public List<Drink> getDrinks() {
