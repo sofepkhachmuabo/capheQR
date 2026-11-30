@@ -4,9 +4,10 @@ import jakarta.persistence.*;
 import jakarta.persistence.Table;
 
 import java.io.Serializable;
+import java.util.List;
 
 /**
- * Entity đại diện cho bảng SanPham (Sản phẩm / Nước uống).
+ * Entity đại diện cho bảng SanPham (Sản phẩm / Nước uống / Combo).
  */
 @Entity
 @Table(name = "SanPham") 
@@ -33,10 +34,29 @@ public class Drink implements Serializable {
     @Column(name = "TrangThai", length = 20)
     private String trangThai = "DangBan"; // DangBan, NgungBan
 
+    @Column(name = "LaCombo", nullable = false)
+    private boolean laCombo = false;
+
+    @Column(name = "GiaGocCombo")
+    private Double giaGocCombo;
+
+    @Column(name = "NoiBatTheoMua", nullable = false)
+    private boolean noiBatTheoMua = false;
+
+    @Column(name = "NhanSuKien", length = 60)
+    private String nhanSuKien;
+
+    @Column(name = "ThuTuTheoMua", nullable = false)
+    private int thuTuTheoMua = 0;
+
     // Quan hệ N-1: Nhiều sản phẩm thuộc về một danh mục
     @ManyToOne
     @JoinColumn(name = "MaDanhMuc")
     private Category category;
+
+    @OneToMany(mappedBy = "comboDrink", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @org.hibernate.annotations.BatchSize(size = 50)
+    private List<ComboItem> comboItems;
 
     public Drink() {
     }
@@ -105,5 +125,53 @@ public class Drink implements Serializable {
 
     public void setCategory(Category category) {
         this.category = category;
+    }
+
+    public boolean isLaCombo() {
+        return laCombo;
+    }
+
+    public void setLaCombo(boolean laCombo) {
+        this.laCombo = laCombo;
+    }
+
+    public Double getGiaGocCombo() {
+        return giaGocCombo;
+    }
+
+    public void setGiaGocCombo(Double giaGocCombo) {
+        this.giaGocCombo = giaGocCombo;
+    }
+
+    public boolean isNoiBatTheoMua() {
+        return noiBatTheoMua;
+    }
+
+    public void setNoiBatTheoMua(boolean noiBatTheoMua) {
+        this.noiBatTheoMua = noiBatTheoMua;
+    }
+
+    public String getNhanSuKien() {
+        return nhanSuKien;
+    }
+
+    public void setNhanSuKien(String nhanSuKien) {
+        this.nhanSuKien = nhanSuKien;
+    }
+
+    public int getThuTuTheoMua() {
+        return thuTuTheoMua;
+    }
+
+    public void setThuTuTheoMua(int thuTuTheoMua) {
+        this.thuTuTheoMua = thuTuTheoMua;
+    }
+
+    public List<ComboItem> getComboItems() {
+        return comboItems;
+    }
+
+    public void setComboItems(List<ComboItem> comboItems) {
+        this.comboItems = comboItems;
     }
 }

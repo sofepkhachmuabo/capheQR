@@ -26,6 +26,10 @@
         <class>entity.Order</class>
         <class>entity.OrderDetail</class>
         <class>entity.Table</class>
+        <class>entity.Material</class>
+        <class>entity.ProductRecipe</class>
+        <class>entity.ComboItem</class>
+        <class>entity.SeasonalConfig</class>
 
         <properties>
             <!-- Thông tin kết nối PostgreSQL / Supabase (thay bằng thông tin thật trong persistence.xml hoặc dùng env DB_URL, DB_USER, DB_PASSWORD) -->

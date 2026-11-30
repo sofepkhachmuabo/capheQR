@@ -14,16 +14,20 @@ import java.util.logging.Logger;
  */
 public class JpaUtils {
     private static final Logger LOGGER = Logger.getLogger(JpaUtils.class.getName());
-    private static final String PERSISTENCE_UNIT_NAME = "CoffeeShopPU";
+    private static final String DEFAULT_PERSISTENCE_UNIT_NAME = "CoffeeShopPU";
     private static final EntityManagerFactory factory;
 
     static {
         try {
+            String puName = resolveConfig("JPA_PU_NAME");
+            if (puName == null) {
+                puName = DEFAULT_PERSISTENCE_UNIT_NAME;
+            }
             Map<String, Object> overrides = buildConnectionOverrides();
             if (overrides.isEmpty()) {
-                factory = Persistence.createEntityManagerFactory(PERSISTENCE_UNIT_NAME);
+                factory = Persistence.createEntityManagerFactory(puName);
             } else {
-                factory = Persistence.createEntityManagerFactory(PERSISTENCE_UNIT_NAME, overrides);
+                factory = Persistence.createEntityManagerFactory(puName, overrides);
             }
         } catch (Throwable ex) {
             LOGGER.log(Level.SEVERE, "Khởi tạo EntityManagerFactory thất bại.", ex);

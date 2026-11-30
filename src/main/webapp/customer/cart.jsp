@@ -699,8 +699,14 @@
         </div>
     </div>
 
+    <!-- CowCartHelper: cartKey + SizePicker module -->
+    <script src="${pageContext.request.contextPath}/customer/js/customer-cart-helpers.js"></script>
+
     <!-- Bootstrap 5 Bundle JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- Size M/L Picker Modal -->
+    <jsp:include page="common/drink-size-modal.jsp" />
 
     <!-- Javascript xử lý hoạt động Menu, Giỏ hàng & Lọc dữ liệu -->
     <script>
@@ -752,6 +758,12 @@
             if (sessionStorage.getItem("coffee_cart")) {
                 try {
                     cart = JSON.parse(sessionStorage.getItem("coffee_cart"));
+                    // Migrate giỏ hàng cũ (không có cartKey) sang format mới
+                    if (typeof CowCartHelper !== 'undefined') {
+                        const defaultImg = '${pageContext.request.contextPath}/images/ca-phe-sua.jpg';
+                        cart = CowCartHelper.normalizeCartList(cart, defaultImg);
+                        sessionStorage.setItem("coffee_cart", JSON.stringify(cart));
+                    }
                 } catch (e) {
                     cart = [];
                 }
@@ -1137,9 +1149,7 @@
 
         // Hàm đọc data-attribute từ nút Thêm món để tránh lỗi ký tự đặc biệt / Base64
         function addToCartFromBtn(btn, event) {
-            if (event) {
-                event.stopPropagation();
-            }
+            if (event) event.stopPropagation();
             if (!btn) return;
             const button = btn.closest ? (btn.closest("button") || btn) : btn;
             const idAttr = button.getAttribute("data-id");
@@ -1147,44 +1157,77 @@
             const id = parseInt(idAttr);
             const name = button.getAttribute("data-name") || "Món nước";
             const price = parseFloat(button.getAttribute("data-price")) || 0;
-            const img = button.getAttribute("data-img") || "https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500";
+            const img = button.getAttribute("data-img") || "${pageContext.request.contextPath}/images/ca-phe-sua.jpg";
+            const isCombo = button.getAttribute("data-combo") === "true";
             if (isNaN(id) || id <= 0) return;
-            addToCart(id, name, price, img);
+
+            if (isCombo) {
+                // Combo: thêm thẳng, không hỏi size
+                upsertCartItem({ id, name, basePrice: price, img, size: null, isCombo: true, quantity: 1 });
+            } else {
+                // Món đơn: mở popup chọn Size
+                if (typeof CowCartHelper !== 'undefined' && CowCartHelper.SizePicker) {
+                    CowCartHelper.SizePicker.open({ id, name, basePrice: price, img, isCombo: false }, function(payload) {
+                        upsertCartItem(payload);
+                    });
+                } else {
+                    // Fallback nếu helpers chưa load
+                    upsertCartItem({ id, name, basePrice: price, img, size: 'M', isCombo: false, quantity: 1 });
+                }
+            }
         }
         window.addToCartFromBtn = addToCartFromBtn;
 
-        // 2. Hàm thêm sản phẩm vào giỏ hàng
-        function addToCart(id, name, price, img) {
-            if (!id || isNaN(id)) return;
+        // Alias cũ để không break nếu còn link cũ
+        function handleSelectDrinkBtn(btn, event) { addToCartFromBtn(btn, event); }
+        window.handleSelectDrinkBtn = handleSelectDrinkBtn;
+
+        // Upsert (thêm/tăng SL) theo cartKey
+        function upsertCartItem(payload) {
+            if (!payload || !payload.id) return;
             if (!Array.isArray(cart)) cart = [];
-            const existingItem = cart.find(item => item.id === id);
-            if (existingItem) {
-                existingItem.quantity += 1;
+            const defaultImg = '${pageContext.request.contextPath}/images/ca-phe-sua.jpg';
+            const item = (typeof CowCartHelper !== 'undefined')
+                ? CowCartHelper.normalizeCartItem(payload, defaultImg)
+                : {
+                    id: payload.id,
+                    cartKey: String(payload.id) + '_M',
+                    name: payload.name || 'Món nước',
+                    basePrice: payload.basePrice || 0,
+                    price: payload.basePrice || 0,
+                    size: 'M',
+                    isCombo: false,
+                    img: payload.img || defaultImg,
+                    quantity: payload.quantity || 1
+                };
+            const existing = cart.find(c => c.cartKey === item.cartKey);
+            if (existing) {
+                existing.quantity += item.quantity;
             } else {
-                cart.push({
-                    id: id,
-                    name: name || "Món nước",
-                    price: parseFloat(price) || 0,
-                    img: img || 'https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500',
-                    quantity: 1
-                });
+                cart.push(item);
             }
             saveCart();
             updateCartUI();
         }
+        window.upsertCartItem = upsertCartItem;
+
+        // 2. Hàm thêm sản phẩm vào giỏ hàng (backward compat)
+        function addToCart(id, name, price, img) {
+            upsertCartItem({ id, name, basePrice: price, img, size: 'M', isCombo: false, quantity: 1 });
+        }
         window.addToCart = addToCart;
 
-        // Tăng giảm số lượng trong Giỏ hàng
-        function changeQty(id, delta) {
-            const item = cart.find(item => item.id === id);
+        // Tăng giảm số lượng trong Giỏ hàng (theo cartKey)
+        function changeQty(cartKey, delta) {
+            const item = cart.find(item => (item.cartKey || String(item.id)) === String(cartKey));
             if (item) {
                 if (item.quantity === 1 && delta === -1) {
-                    confirmRemoveCartItem(id);
+                    confirmRemoveCartItem(item.cartKey || item.id);
                     return;
                 }
                 item.quantity += delta;
                 if (item.quantity <= 0) {
-                    cart = cart.filter(c => c.id !== id);
+                    cart = cart.filter(c => (c.cartKey || String(c.id)) !== String(cartKey));
                 }
                 saveCart();
                 updateCartUI();
@@ -1194,8 +1237,8 @@
         let itemToRemoveObj = null;
 
         // 1. Hàm mở Modal xóa 1 món với ô tùy chỉnh số lượng muốn xóa
-        function confirmRemoveCartItem(id) {
-            const item = cart.find(i => i.id === id);
+        function confirmRemoveCartItem(cartKey) {
+            const item = cart.find(i => (i.cartKey || String(i.id)) === String(cartKey));
             if (!item) return;
 
             itemToRemoveObj = item;
@@ -1204,7 +1247,7 @@
             const modalTotalQty = document.getElementById("removeItemModalTotalQty");
             const qtyInput = document.getElementById("removeItemModalQtyInput");
 
-            if (modalImg) modalImg.src = item.img || 'https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500';
+            if (modalImg) modalImg.src = item.img || '${pageContext.request.contextPath}/images/ca-phe-sua.jpg';
             if (modalName) modalName.innerText = item.name;
             if (modalTotalQty) modalTotalQty.innerText = item.quantity;
             if (qtyInput) {
@@ -1223,9 +1266,9 @@
                         if (itemToRemoveObj) {
                             const qtyInput = document.getElementById("removeItemModalQtyInput");
                             const qtyToRemove = parseInt(qtyInput ? qtyInput.value : itemToRemoveObj.quantity) || 1;
-                            
+                            const key = itemToRemoveObj.cartKey || String(itemToRemoveObj.id);
                             if (qtyToRemove >= itemToRemoveObj.quantity) {
-                                cart = cart.filter(c => c.id !== itemToRemoveObj.id);
+                                cart = cart.filter(c => (c.cartKey || String(c.id)) !== key);
                             } else {
                                 itemToRemoveObj.quantity -= qtyToRemove;
                             }
@@ -1283,23 +1326,26 @@
 
             let html = '';
             cart.forEach((item) => {
+                const key = item.cartKey || String(item.id);
+                const safeKey = escapeHtml(key);
                 const safeName = escapeHtml(item.name);
-                const safeImg = escapeHtml(item.img);
+                const safeImg = escapeHtml(item.img || '${pageContext.request.contextPath}/images/ca-phe-sua.jpg');
+                const sizeTag = (!item.isCombo && item.size) ? (' <span class="badge bg-light text-dark border rounded-pill ms-1" style="font-size:0.72rem;">Size ' + escapeHtml(item.size) + '</span>') : '';
                 html += '<div class="d-flex align-items-center justify-content-between p-3 mb-2 bg-white rounded-3 border shadow-sm">';
                 html += '  <div class="d-flex align-items-center gap-3" style="max-width: 55%;">';
-                html += '    <img src="' + safeImg + '" alt="' + safeName + '" class="rounded-3" style="width: 48px; height: 48px; object-fit: cover;">';
+                html += '    <img src="' + safeImg + '" alt="' + safeName + '" class="rounded-3" style="width: 48px; height: 48px; object-fit: cover;" onerror="this.onerror=null; this.src=\'${pageContext.request.contextPath}/images/ca-phe-sua.jpg\';">';
                 html += '    <div class="min-w-0">';
-                html += '      <h6 class="fw-bold mb-0 text-dark text-truncate" style="font-size: 0.95rem;">' + safeName + '</h6>';
+                html += '      <h6 class="fw-bold mb-0 text-dark text-truncate" style="font-size: 0.95rem;">' + safeName + sizeTag + '</h6>';
                 html += '      <small class="text-muted">Đang chọn: <strong class="text-dark">' + item.quantity + '</strong> món (' + formatMoney(item.price) + '/món)</small>';
                 html += '    </div>';
                 html += '  </div>';
                 html += '  <div class="d-flex align-items-center gap-2">';
                 html += '    <label class="small text-muted mb-0 me-1">Số lượng xóa:</label>';
-                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" onclick="changeClearCartItemRemoveQty(' + item.id + ', -1)">';
+                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" onclick="changeClearCartItemRemoveQty(\'' + safeKey + '\', -1)">';
                 html += '      <i class="bi bi-dash"></i>';
                 html += '    </button>';
-                html += '    <input type="number" class="form-control text-center fw-bold px-1 clear-cart-qty-input" id="clearQtyInput_' + item.id + '" data-id="' + item.id + '" data-price="' + item.price + '" data-max="' + item.quantity + '" value="' + item.quantity + '" min="0" max="' + item.quantity + '" style="width: 60px; height: 32px;" oninput="updateClearCartModalTotal()">';
-                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" onclick="changeClearCartItemRemoveQty(' + item.id + ', 1)">';
+                html += '    <input type="number" class="form-control text-center fw-bold px-1 clear-cart-qty-input" id="clearQtyInput_' + safeKey + '" data-cart-key="' + safeKey + '" data-price="' + item.price + '" data-max="' + item.quantity + '" value="' + item.quantity + '" min="0" max="' + item.quantity + '" style="width: 60px; height: 32px;" oninput="updateClearCartModalTotal()">';
+                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" onclick="changeClearCartItemRemoveQty(\'' + safeKey + '\', 1)">';
                 html += '      <i class="bi bi-plus"></i>';
                 html += '    </button>';
                 html += '  </div>';
@@ -1317,9 +1363,9 @@
                     confirmBtn.onclick = function() {
                         const inputs = document.querySelectorAll('.clear-cart-qty-input');
                         inputs.forEach(inp => {
-                            const id = parseInt(inp.getAttribute('data-id'));
+                            const key = inp.getAttribute('data-cart-key');
                             const qtyToRemove = parseInt(inp.value) || 0;
-                            const cartItem = cart.find(c => c.id === id);
+                            const cartItem = cart.find(c => (c.cartKey || String(c.id)) === String(key));
                             if (cartItem && qtyToRemove > 0) {
                                 cartItem.quantity -= qtyToRemove;
                             }
@@ -1334,8 +1380,8 @@
             }
         }
 
-        function changeClearCartItemRemoveQty(id, delta) {
-            const inp = document.getElementById('clearQtyInput_' + id);
+        function changeClearCartItemRemoveQty(cartKey, delta) {
+            const inp = document.getElementById('clearQtyInput_' + cartKey);
             if (!inp) return;
             let max = parseInt(inp.getAttribute('data-max')) || 0;
             let val = parseInt(inp.value) || 0;
@@ -1606,26 +1652,31 @@
             cart.forEach(item => {
                 totalQty += item.quantity;
                 totalPrice += item.price * item.quantity;
+                const key = item.cartKey || String(item.id);
+                const safeKey = escapeHtml(key);
                 const safeName = escapeHtml(item.name);
-                const safeImg = escapeHtml(item.img);
+                const safeImg = escapeHtml(item.img || '${pageContext.request.contextPath}/images/ca-phe-sua.jpg');
+                const sizeBadge = (!item.isCombo && item.size)
+                    ? (' <span class="badge ' + (item.size === 'L' ? 'bg-warning text-dark' : 'bg-light text-dark border') + ' rounded-pill ms-1" style="font-size:0.72rem;">Size ' + escapeHtml(item.size) + '</span>')
+                    : '';
 
                 itemsHtml += '<div class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom" style="border-color: var(--border-color) !important;">';
                 itemsHtml += '  <div class="d-flex align-items-center min-w-0" style="max-width: 56%;">';
-                itemsHtml += '    <img src="' + safeImg + '" alt="' + safeName + '" class="rounded flex-shrink-0" style="width: 42px; height: 42px; object-fit: cover;">';
+                itemsHtml += '    <img src="' + safeImg + '" alt="' + safeName + '" class="rounded flex-shrink-0" style="width: 42px; height: 42px; object-fit: cover;" onerror="this.onerror=null; this.src=\'${pageContext.request.contextPath}/images/ca-phe-sua.jpg\';">';
                 itemsHtml += '    <div class="ms-2 min-w-0">';
-                itemsHtml += '      <h6 class="fw-bold mb-0 text-truncate-2" style="font-size: 0.9rem; color: var(--card-text);">' + safeName + '</h6>';
+                itemsHtml += '      <h6 class="fw-bold mb-0 text-truncate-2" style="font-size: 0.9rem; color: var(--card-text);">' + safeName + sizeBadge + '</h6>';
                 itemsHtml += '      <small class="cow-price fw-bold">' + formatMoney(item.price) + '</small>';
                 itemsHtml += '    </div>';
                 itemsHtml += '  </div>';
                 itemsHtml += '  <div class="d-flex align-items-center gap-1 flex-shrink-0">';
-                itemsHtml += '    <button type="button" class="btn btn-sm btn-outline-secondary border-opacity-25 rounded-circle p-0" style="width:24px; height:24px; line-height:1;" onclick="changeQty(' + item.id + ', -1)">';
+                itemsHtml += '    <button type="button" class="btn btn-sm btn-outline-secondary border-opacity-25 rounded-circle p-0" style="width:24px; height:24px; line-height:1;" onclick="changeQty(\'' + safeKey + '\', -1)">';
                 itemsHtml += '      <i class="bi bi-dash"></i>';
                 itemsHtml += '    </button>';
                 itemsHtml += '    <span class="mx-1 fw-bold" style="font-size: 0.9rem; color: var(--card-text);">' + item.quantity + '</span>';
-                itemsHtml += '    <button type="button" class="btn btn-sm btn-outline-secondary border-opacity-25 rounded-circle p-0" style="width:24px; height:24px; line-height:1;" onclick="changeQty(' + item.id + ', 1)">';
+                itemsHtml += '    <button type="button" class="btn btn-sm btn-outline-secondary border-opacity-25 rounded-circle p-0" style="width:24px; height:24px; line-height:1;" onclick="changeQty(\'' + safeKey + '\', 1)">';
                 itemsHtml += '      <i class="bi bi-plus"></i>';
                 itemsHtml += '    </button>';
-                itemsHtml += '    <button type="button" class="btn btn-sm btn-outline-danger border-0 p-1 ms-1" title="Xóa món này" onclick="confirmRemoveCartItem(' + item.id + ')">';
+                itemsHtml += '    <button type="button" class="btn btn-sm btn-outline-danger border-0 p-1 ms-1" title="Xóa món này" onclick="confirmRemoveCartItem(\'' + safeKey + '\')">';
                 itemsHtml += '      <i class="bi bi-trash3-fill text-danger fs-6"></i>';
                 itemsHtml += '    </button>';
                 itemsHtml += '  </div>';
@@ -1763,8 +1814,14 @@
                 qtyInput.name = "quantities";
                 qtyInput.value = item.quantity;
 
+                const sizeInput = document.createElement("input");
+                sizeInput.type = "hidden";
+                sizeInput.name = "sizes";
+                sizeInput.value = item.isCombo ? "M" : (item.size || "M");
+
                 hiddenContainer.appendChild(idInput);
                 hiddenContainer.appendChild(qtyInput);
+                hiddenContainer.appendChild(sizeInput);
             });
         }
 
@@ -1997,7 +2054,7 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
                 </div>
                 <div class="modal-body p-4 text-center bg-white">
-                    <img id="removeItemModalImg" src="" alt="Món nước" class="rounded-3 mb-3 shadow-sm border" style="width: 72px; height: 72px; object-fit: cover;">
+                    <img id="removeItemModalImg" src="${pageContext.request.contextPath}/images/ca-phe-sua.jpg" alt="Món nước" class="rounded-3 mb-3 shadow-sm border" style="width: 72px; height: 72px; object-fit: cover;" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
                     <h6 class="fw-bold mb-1 fs-5" style="color: var(--card-text);" id="removeItemModalName">Tên món</h6>
                     <p class="text-muted small mb-3">Vui lòng chọn số lượng bạn muốn giảm hoặc xóa khỏi giỏ hàng:</p>
                     

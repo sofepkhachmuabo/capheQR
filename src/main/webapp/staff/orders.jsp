@@ -231,7 +231,7 @@
                                                              <c:if test="${!detail.drink.hinhAnh.startsWith('http') && !detail.drink.hinhAnh.startsWith('data:') && !detail.drink.hinhAnh.startsWith('/')}">
                                                                  <c:set var="detailImg" value="${pageContext.request.contextPath}/admin/images/${detail.drink.hinhAnh}" />
                                                              </c:if>
-                                                             <img src="${detailImg}" class="rounded border" style="width: 42px; height: 42px; object-fit: cover;" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/${detail.drink.hinhAnh}';">
+                                                             <img src="${detailImg}" class="rounded border" style="width: 42px; height: 42px; object-fit: cover;" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
                                                          </c:when>
                                                         <c:otherwise>
                                                             <div class="rounded border bg-light text-muted d-flex align-items-center justify-content-center" style="width: 42px; height: 42px;">
@@ -240,7 +240,12 @@
                                                         </c:otherwise>
                                                     </c:choose>
                                                     <div>
-                                                        <strong class="d-block text-dark" style="font-size: 0.95rem;">${detail.drink.tenSanPham}</strong>
+                                                        <strong class="d-block text-dark" style="font-size: 0.95rem;">
+                                                            ${detail.drink.tenSanPham}
+                                                            <c:if test="${detail.sizeNuoc == 'M' || detail.sizeNuoc == 'L'}">
+                                                                <span class="badge ${detail.sizeNuoc == 'L' ? 'bg-warning text-dark' : 'bg-light text-dark border'} rounded-pill ms-1" style="font-size: 0.72rem;">Size ${detail.sizeNuoc}</span>
+                                                            </c:if>
+                                                        </strong>
                                                         <small class="text-muted"><fmt:formatNumber value="${detail.donGia}" type="currency" currencySymbol="đ" maxFractionDigits="0" /> x ${detail.soLuong}</small>
                                                         <c:if test="${not empty detail.ghiChu}">
                                                             <small class="text-danger d-block fst-italic">*Y/c: ${detail.ghiChu}</small>

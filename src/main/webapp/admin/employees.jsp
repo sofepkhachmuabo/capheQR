@@ -142,7 +142,8 @@
                     </c:choose>
                 </h5>
 
-                <form action="${pageContext.request.contextPath}/admin/employees" method="post">
+                <form id="employeeForm" action="${pageContext.request.contextPath}/admin/employees" method="post"
+                      onsubmit="return CowImageValidator.validateTextInput('hinhAnh', 'empImageError');">
                     <!-- Truyền ID và Hành động tương ứng -->
                     <c:choose>
                         <c:when test="${isEdit}">
@@ -224,22 +225,26 @@
                             <small class="d-block text-muted" style="font-size: 0.78rem;">Ảnh đại diện nhân viên hiển thị trên hệ thống</small>
                         </div>
 
-                        <!-- 1. Tải ảnh từ máy tính (.jpg, .png, .jpeg) -->
+                        <!-- 1. Tải ảnh từ máy tính (Chỉ nhận .png, .jpg, .jpeg) -->
                         <div class="mb-2">
-                            <label class="form-label small text-secondary fw-semibold mb-1">
-                                <i class="bi bi-upload me-1 text-primary"></i>1. Tải ảnh từ máy tính (.jpg, .png, .jpeg):
+                            <label for="imageFileInput" class="form-label small text-secondary fw-semibold mb-1">
+                                <i class="bi bi-upload me-1 text-primary"></i>1. Tải ảnh từ máy tính (chỉ .PNG, .JPG, tối đa 5MB):
                             </label>
-                            <input type="file" id="imageFileInput" accept="image/*" class="form-control form-control-sm" onchange="handleFileUpload(this)">
+                            <input type="file" id="imageFileInput" accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                                   class="form-control form-control-sm" onchange="handleFileUpload(this)">
                         </div>
 
                         <!-- 2. Ô nhập tên file trong thư mục images/ hoặc URL ảnh -->
                         <div class="mb-2">
-                            <label class="form-label small text-secondary fw-semibold mb-1">
-                                <i class="bi bi-link-45deg me-1 text-primary"></i>2. Hoặc nhập tên file trong images/ hay dán URL:
+                            <label for="hinhAnh" class="form-label small text-secondary fw-semibold mb-1">
+                                <i class="bi bi-link-45deg me-1 text-primary"></i>2. Hoặc nhập tên file / URL đuôi .png, .jpg:
                             </label>
                             <input type="text" class="form-control form-control-sm" id="hinhAnh" name="hinhAnh" 
-                                   placeholder="VD: nv1.jpg, avatar.png hoặc dán link URL" 
-                                   value="${selectedEmployee.hinhAnh}" oninput="updateImagePreview(this.value)">
+                                   placeholder="VD: nv1.jpg, avatar.png hoặc URL .png/.jpg" 
+                                   value="<c:out value='${selectedEmployee.hinhAnh}' />"
+                                   oninput="updateImagePreview(this.value)"
+                                   onblur="CowImageValidator.validateTextInput('hinhAnh', 'empImageError')">
+                            <div id="empImageError" class="alert alert-danger py-2 px-3 small mt-2 mb-0 d-none" role="alert"></div>
                         </div>
                     </div>
 
@@ -269,55 +274,27 @@
     </div>
 </div>
 
+<script src="${pageContext.request.contextPath}/js/image-upload-validator.js?v=20261129b"></script>
 <script>
     function handleFileUpload(input) {
-        if (input.files && input.files[0]) {
-            const file = input.files[0];
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const img = new Image();
-                img.onload = function() {
-                    const canvas = document.createElement('canvas');
-                    let width = img.width;
-                    let height = img.height;
-                    const maxDim = 600; // Tối đa 600px
-
-                    if (width > maxDim || height > maxDim) {
-                        if (width > height) {
-                            height = Math.round((height * maxDim) / width);
-                            width = maxDim;
-                        } else {
-                            width = Math.round((width * maxDim) / height);
-                            height = maxDim;
-                        }
-                    }
-
-                    canvas.width = width;
-                    canvas.height = height;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, width, height);
-
-                    // Nén ảnh sang DataURL định dạng JPEG 0.85 siêu nhẹ (~30-60KB)
-                    const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-                    document.getElementById('hinhAnh').value = compressedDataUrl;
-                    updateImagePreview(compressedDataUrl);
-                };
-                img.src = e.target.result;
-            };
-            reader.readAsDataURL(file);
-        }
+        CowImageValidator.handleFileUpload(input, {
+            targetInputId: 'hinhAnh',
+            previewImgId: 'empImagePreview',
+            errorBoxId: 'empImageError',
+            fallbackSrc: 'https://ui-avatars.com/api/?name=Staff&background=0D6EFD&color=fff',
+            contextPath: '${pageContext.request.contextPath}',
+            maxDim: 560
+        });
     }
 
     function updateImagePreview(val) {
-        const preview = document.getElementById('empImagePreview');
-        if (!preview) return;
-        if (!val || val.trim() === '') {
-            preview.src = 'https://ui-avatars.com/api/?name=Staff&background=0D6EFD&color=fff';
-        } else if (val.startsWith('http') || val.startsWith('data:') || val.startsWith('/')) {
-            preview.src = val;
-        } else {
-            preview.src = '${pageContext.request.contextPath}/admin/images/' + val;
-        }
+        CowImageValidator.updatePreviewImage(
+            document.getElementById('empImagePreview'),
+            val,
+            'https://ui-avatars.com/api/?name=Staff&background=0D6EFD&color=fff',
+            '${pageContext.request.contextPath}'
+        );
+        CowImageValidator.validateTextInput('hinhAnh', 'empImageError');
     }
 </script>
 
