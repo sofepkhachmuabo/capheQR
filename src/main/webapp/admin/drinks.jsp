@@ -21,11 +21,14 @@
     <div class="row mb-4 align-items-center g-3">
         <div class="col-12 col-md-7">
             <h2 class="page-header-title">Quản Lý Thực Đơn Nước Uống</h2>
-            <p class="page-header-subtitle">Xem danh sách, thêm mới, tải ảnh .jpg từ máy tính hoặc chọn ảnh mẫu từ thư mục images.</p>
+            <p class="page-header-subtitle">Xem danh sách, thêm mới, tải ảnh .jpg từ máy tính hoặc chọn ảnh sản phẩm mới từ thư mục images.</p>
         </div>
         <div class="col-12 col-md-5 text-md-end d-flex flex-wrap justify-content-md-end gap-2">
             <a href="${pageContext.request.contextPath}/admin/drinks?view=categories" class="btn btn-brand-outline btn-sm">
-                <i class="bi bi-tags me-1"></i>Danh mục đồ uống
+                <i class="bi bi-tags me-1"></i>Danh mục, Combo &amp; Mùa
+            </a>
+            <a href="${pageContext.request.contextPath}/admin/recipes" class="btn btn-brand-outline btn-sm">
+                <i class="bi bi-journal-text me-1"></i>Công thức nước
             </a>
             <a href="${pageContext.request.contextPath}/admin/drinks?action=new" class="btn btn-brand-primary btn-sm">
                 <i class="bi bi-plus-circle me-1"></i>+ Thêm món mới
@@ -67,7 +70,7 @@
                                                 <img src="${imgUrl}" class="rounded border shadow-sm" 
                                                      style="width: 60px; height: 60px; object-fit: cover;" 
                                                      alt="${drink.tenSanPham}"
-                                                     onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/${drink.hinhAnh}'; if(this.naturalWidth===0){this.src='https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500';}">
+                                                     onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/${drink.hinhAnh}'; if(this.naturalWidth===0){this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';}">
                                             </c:when>
                                             <c:otherwise>
                                                 <div class="rounded border bg-light text-muted d-flex align-items-center justify-content-center shadow-sm" style="width: 60px; height: 60px;">
@@ -77,13 +80,23 @@
                                         </c:choose>
                                     </td>
                                     <td>
-                                        <div class="fw-bold text-dark">${drink.tenSanPham}</div>
-                                        <div class="text-muted text-truncate" style="max-width: 200px; font-size: 0.85rem;" title="${drink.moTa}">
-                                            ${not empty drink.moTa ? drink.moTa : 'Chưa có mô tả'}
+                                        <div class="fw-bold text-dark d-flex flex-wrap align-items-center gap-1">
+                                            <span><c:out value="${drink.tenSanPham}" /></span>
+                                            <c:if test="${drink.laCombo}">
+                                                <span class="badge bg-warning text-dark rounded-pill" style="font-size: 0.7rem;">Combo</span>
+                                            </c:if>
+                                            <c:if test="${drink.noiBatTheoMua}">
+                                                <span class="badge bg-info text-dark rounded-pill" style="font-size: 0.7rem;">
+                                                    <i class="bi bi-stars me-1"></i><c:out value="${not empty drink.nhanSuKien ? drink.nhanSuKien : 'Theo mùa'}" />
+                                                </span>
+                                            </c:if>
+                                        </div>
+                                        <div class="text-muted text-truncate" style="max-width: 220px; font-size: 0.85rem;" title="<c:out value='${drink.moTa}' />">
+                                            <c:out value="${not empty drink.moTa ? drink.moTa : 'Chưa có mô tả'}" />
                                         </div>
                                     </td>
                                     <td>
-                                        <span class="badge bg-light text-dark border rounded-pill">${drink.category.tenDanhMuc}</span>
+                                        <span class="badge bg-light text-dark border rounded-pill"><c:out value="${drink.category.tenDanhMuc}" /></span>
                                     </td>
                                     <td class="text-end fw-semibold text-success">
                                         <fmt:formatNumber value="${drink.giaCoBan}" type="currency" currencySymbol="đ" maxFractionDigits="0" />
@@ -107,7 +120,7 @@
                                         <!-- Nút xóa món -->
                                         <a href="${pageContext.request.contextPath}/admin/drinks?action=delete&id=${drink.maSanPham}" 
                                            class="btn btn-sm btn-outline-danger action-btn" title="Xóa"
-                                           onclick="return confirm('Bạn có chắc chắn muốn xóa món nước \'${drink.tenSanPham}\' này không?');">
+                                           onclick="return confirm('Bạn có chắc chắn muốn xóa món nước này không?');">
                                             <i class="bi bi-trash"></i>
                                         </a>
                                     </td>
@@ -141,7 +154,8 @@
                     </c:choose>
                 </h5>
 
-                <form action="${pageContext.request.contextPath}/admin/drinks" method="post">
+                <form id="drinkInlineForm" action="${pageContext.request.contextPath}/admin/drinks" method="post"
+                      onsubmit="return CowImageValidator.validateTextInput('hinhAnh', 'drinkImageError');">
                     <!-- Truyền ID và Hành động tương ứng -->
                     <c:choose>
                         <c:when test="${isEdit}">
@@ -188,7 +202,7 @@
 
                         <!-- Khung xem trước ảnh trực tiếp -->
                         <div class="text-center p-2 mb-2 bg-light rounded border">
-                            <c:set var="previewSrc" value="https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500" />
+                            <c:set var="previewSrc" value="${pageContext.request.contextPath}/images/ca-phe-sua.jpg" />
                             <c:if test="${not empty selectedDrink.hinhAnh}">
                                 <c:choose>
                                     <c:when test="${selectedDrink.hinhAnh.startsWith('http') || selectedDrink.hinhAnh.startsWith('data:') || selectedDrink.hinhAnh.startsWith('/')}">
@@ -202,68 +216,117 @@
                             <img id="drinkImagePreview" src="${previewSrc}" class="rounded border shadow-sm mb-1" 
                                  style="height: 120px; width: 120px; object-fit: cover;" 
                                  alt="Xem trước ảnh món" 
-                                 onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/${selectedDrink.hinhAnh}'; if(this.naturalWidth===0){this.src='https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500';}">
+                                 onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/${selectedDrink.hinhAnh}'; if(this.naturalWidth===0){this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';}">
                             <small class="d-block text-muted" style="font-size: 0.78rem;">Hình ảnh sẽ hiển thị trên thực đơn khách & trang nhân viên</small>
                         </div>
 
-                        <!-- 1. Tải ảnh từ máy tính (Upload file ảnh .jpg) -->
+                        <!-- 1. Tải ảnh từ máy tính (Chỉ nhận .png, .jpg, .jpeg) -->
                         <div class="mb-2">
-                            <label class="form-label small text-secondary fw-semibold mb-1">
-                                <i class="bi bi-upload me-1 text-primary"></i>1. Tải ảnh từ máy tính (.jpg, .png, .jpeg):
+                            <label for="imageFileInput" class="form-label small text-secondary fw-semibold mb-1">
+                                <i class="bi bi-upload me-1 text-primary"></i>1. Tải ảnh từ máy tính (chỉ .PNG, .JPG, tối đa 5MB):
                             </label>
-                            <input type="file" id="imageFileInput" accept="image/*" class="form-control form-control-sm" onchange="handleFileUpload(this)">
+                            <input type="file" id="imageFileInput" accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                                   class="form-control form-control-sm" onchange="handleFileUpload(this)">
                         </div>
 
                         <!-- 2. Ô nhập tên file trong thư mục images/ hoặc URL ảnh -->
                         <div class="mb-2">
-                            <label class="form-label small text-secondary fw-semibold mb-1">
-                                <i class="bi bi-link-45deg me-1 text-primary"></i>2. Hoặc nhập tên file trong images/ hay dán URL:
+                            <label for="hinhAnh" class="form-label small text-secondary fw-semibold mb-1">
+                                <i class="bi bi-link-45deg me-1 text-primary"></i>2. Hoặc nhập tên file / URL đuôi .png, .jpg:
                             </label>
                             <input type="text" class="form-control form-control-sm" id="hinhAnh" name="hinhAnh" 
-                                   placeholder="VD: caphasua.jpg, caphe_den.jpg, caphe_sua_da.png" 
-                                   value="${selectedDrink.hinhAnh}" oninput="updateImagePreview(this.value)">
+                                   placeholder="VD: ca-phe-sua.jpg, tra-dao.png, combo-uong-chill.jpg" 
+                                   value="<c:out value='${selectedDrink.hinhAnh}' />"
+                                   oninput="updateImagePreview(this.value)"
+                                   onblur="CowImageValidator.validateTextInput('hinhAnh', 'drinkImageError')">
+                            <div id="drinkImageError" class="alert alert-danger py-2 px-3 small mt-2 mb-0 d-none" role="alert"></div>
                         </div>
 
-                        <!-- 3. Bộ sưu tập chọn nhanh các mẫu ảnh ly coffee (.jpg & .png) -->
+                        <!-- 3. Bộ sưu tập chọn nhanh 13 mẫu ảnh đồ uống chuẩn định lượng (.jpg) -->
                         <label class="form-label small text-secondary fw-semibold mb-1">
-                            <i class="bi bi-grid-fill me-1 text-warning"></i>3. Hoặc chọn nhanh ảnh mẫu có sẵn (.jpg & .png):
+                            <i class="bi bi-grid-fill me-1 text-warning"></i>3. Chọn nhanh ảnh đồ uống chuẩn mới (.jpg):
                         </label>
-                        <div class="d-flex flex-wrap gap-2 p-2 bg-light rounded border" style="max-height: 160px; overflow-y: auto;">
-                            <div class="preset-img-card text-center border rounded bg-white p-1" 
-                                 onclick="selectPresetImage('caphasua.jpg')" 
-                                 title="Cà phê sữa (caphasua.jpg)">
-                                <img src="${pageContext.request.contextPath}/admin/images/caphasua.jpg" class="rounded" style="width: 46px; height: 46px; object-fit: cover;" onerror="this.src='${pageContext.request.contextPath}/images/caphasua.jpg'">
-                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 58px; font-size: 0.68rem;">caphasua.jpg</small>
+                        <div class="d-flex flex-wrap gap-2 p-2 bg-light rounded border" style="max-height: 200px; overflow-y: auto;">
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('ca-phe-sua.jpg')" title="Cà phê sữa">
+                                <img src="${pageContext.request.contextPath}/images/ca-phe-sua.jpg" alt="Cà phê sữa" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Cà phê sữa</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('ca-phe-den.jpg')" title="Cà phê đen">
+                                <img src="${pageContext.request.contextPath}/images/ca-phe-den.jpg" alt="Cà phê đen" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Cà phê đen</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('ca-phe-muoi.jpg')" title="Cà phê muối">
+                                <img src="${pageContext.request.contextPath}/images/ca-phe-muoi.jpg" alt="Cà phê muối" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Cà phê muối</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('bac-xiu.jpg')" title="Bạc xỉu">
+                                <img src="${pageContext.request.contextPath}/images/bac-xiu.jpg" alt="Bạc xỉu" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Bạc xỉu</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('matcha-latte.jpg')" title="Matcha latte">
+                                <img src="${pageContext.request.contextPath}/images/matcha-latte.jpg" alt="Matcha latte" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Matcha latte</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('cacao-sua.jpg')" title="Cacao sữa">
+                                <img src="${pageContext.request.contextPath}/images/cacao-sua.jpg" alt="Cacao sữa" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Cacao sữa</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('cacao-sua-muoi.jpg')" title="Cacao sữa muối">
+                                <img src="${pageContext.request.contextPath}/images/cacao-sua-muoi.jpg" alt="Cacao sữa muối" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Cacao muối</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('tra-dao.jpg')" title="Trà đào">
+                                <img src="${pageContext.request.contextPath}/images/tra-dao.jpg" alt="Trà đào" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Trà đào</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('tra-sua-hoang-kim.jpg')" title="Trà sữa hoàng kim">
+                                <img src="${pageContext.request.contextPath}/images/tra-sua-hoang-kim.jpg" alt="Trà sữa hoàng kim" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">TS Hoàng Kim</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('sua-chua-viet-quat.jpg')" title="Sữa chua việt quất">
+                                <img src="${pageContext.request.contextPath}/images/sua-chua-viet-quat.jpg" alt="Sữa chua việt quất" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">SC Việt quất</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('sua-chua-dao.jpg')" title="Sữa chua đào">
+                                <img src="${pageContext.request.contextPath}/images/sua-chua-dao.jpg" alt="Sữa chua đào" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">SC Đào</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('sua-chua-dau.jpg')" title="Sữa chua dâu">
+                                <img src="${pageContext.request.contextPath}/images/sua-chua-dau.jpg" alt="Sữa chua dâu" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">SC Dâu</small>
+                            </button>
+                            <button type="button" class="preset-img-card btn p-1 border rounded bg-white text-center"
+                                    onclick="selectPresetImage('combo-uong-chill.jpg')" title="Combo uống chill">
+                                <img src="${pageContext.request.contextPath}/images/combo-uong-chill.jpg" alt="Combo uống chill" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
+                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 62px; font-size: 0.68rem;">Combo chill</small>
+                            </button>
+                        </div>
+                    </div>
+
+                    <input type="hidden" name="seasonalFieldsPresent" value="true">
+                    <div class="mb-3 p-2 rounded border bg-light">
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" role="switch" id="inlineNoiBatTheoMua" name="noiBatTheoMua" value="true" ${selectedDrink.noiBatTheoMua ? 'checked' : ''}>
+                            <label class="form-check-label small fw-semibold" for="inlineNoiBatTheoMua">Đưa lên mục Đồ uống Theo Mùa / Event</label>
+                        </div>
+                        <div class="row g-2">
+                            <div class="col-8">
+                                <input type="text" class="form-control form-control-sm" name="nhanSuKien" placeholder="Nhãn sự kiện (VD: Best Seller Mùa Hè)" value="<c:out value='${selectedDrink.nhanSuKien}' />">
                             </div>
-                            <div class="preset-img-card text-center border rounded bg-white p-1" 
-                                 onclick="selectPresetImage('caphe_den.jpg')" 
-                                 title="Cà phê đen (.jpg local)">
-                                <img src="${pageContext.request.contextPath}/admin/images/caphe_den.jpg" class="rounded" style="width: 46px; height: 46px; object-fit: cover;" onerror="this.src='${pageContext.request.contextPath}/images/caphe_den.jpg'">
-                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 58px; font-size: 0.68rem;">caphe_den.jpg</small>
-                            </div>
-                            <div class="preset-img-card text-center border rounded bg-white p-1" 
-                                 onclick="selectPresetImage('caphe_sua_da.jpg')" 
-                                 title="Cà phê sữa đá (.jpg local)">
-                                <img src="${pageContext.request.contextPath}/admin/images/caphe_sua_da.jpg" class="rounded" style="width: 46px; height: 46px; object-fit: cover;" onerror="this.src='${pageContext.request.contextPath}/images/caphe_sua_da.jpg'">
-                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 58px; font-size: 0.68rem;">caphe_sua.jpg</small>
-                            </div>
-                            <div class="preset-img-card text-center border rounded bg-white p-1" 
-                                 onclick="selectPresetImage('tra_sua.jpg')" 
-                                 title="Trà sữa (.jpg local)">
-                                <img src="${pageContext.request.contextPath}/admin/images/tra_sua.jpg" class="rounded" style="width: 46px; height: 46px; object-fit: cover;" onerror="this.src='${pageContext.request.contextPath}/images/tra_sua.jpg'">
-                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 58px; font-size: 0.68rem;">tra_sua.jpg</small>
-                            </div>
-                            <div class="preset-img-card text-center border rounded bg-white p-1" 
-                                 onclick="selectPresetImage('tra_dao.jpg')" 
-                                 title="Trà đào (.jpg local)">
-                                <img src="${pageContext.request.contextPath}/admin/images/tra_dao.jpg" class="rounded" style="width: 46px; height: 46px; object-fit: cover;" onerror="this.src='${pageContext.request.contextPath}/images/tra_dao.jpg'">
-                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 58px; font-size: 0.68rem;">tra_dao.jpg</small>
-                            </div>
-                            <div class="preset-img-card text-center border rounded bg-white p-1" 
-                                 onclick="selectPresetImage('caphe_sua_da.png')" 
-                                 title="Cà phê sữa đá (.png local)">
-                                <img src="${pageContext.request.contextPath}/admin/images/caphe_sua_da.png" class="rounded" style="width: 46px; height: 46px; object-fit: cover;">
-                                <small class="d-block text-truncate fw-semibold mt-1" style="max-width: 58px; font-size: 0.68rem;">caphe_sua.png</small>
+                            <div class="col-4">
+                                <input type="number" class="form-control form-control-sm" name="thuTuTheoMua" min="0" placeholder="Thứ tự" value="${not empty selectedDrink ? selectedDrink.thuTuTheoMua : 0}">
                             </div>
                         </div>
                     </div>
@@ -301,59 +364,42 @@
     </div>
 </div>
 
+<script src="${pageContext.request.contextPath}/js/image-upload-validator.js?v=20261129b"></script>
 <script>
     function handleFileUpload(input) {
-        if (input.files && input.files[0]) {
-            const file = input.files[0];
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const img = new Image();
-                img.onload = function() {
-                    const canvas = document.createElement('canvas');
-                    let width = img.width;
-                    let height = img.height;
-                    const maxDim = 600; // Tối đa 600px
-
-                    if (width > maxDim || height > maxDim) {
-                        if (width > height) {
-                            height = Math.round((height * maxDim) / width);
-                            width = maxDim;
-                        } else {
-                            width = Math.round((width * maxDim) / height);
-                            height = maxDim;
-                        }
-                    }
-
-                    canvas.width = width;
-                    canvas.height = height;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, width, height);
-
-                    const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-                    document.getElementById('hinhAnh').value = compressedDataUrl;
-                    updateImagePreview(compressedDataUrl);
-                };
-                img.src = e.target.result;
-            };
-            reader.readAsDataURL(file);
-        }
+        CowImageValidator.handleFileUpload(input, {
+            targetInputId: 'hinhAnh',
+            previewImgId: 'drinkImagePreview',
+            errorBoxId: 'drinkImageError',
+            fallbackSrc: '${pageContext.request.contextPath}/images/ca-phe-sua.jpg',
+            contextPath: '${pageContext.request.contextPath}',
+            maxDim: 560
+        });
     }
 
     function selectPresetImage(url) {
-        document.getElementById('hinhAnh').value = url;
-        updateImagePreview(url);
+        CowImageValidator.applyPresetAsBase64(
+            '${pageContext.request.contextPath}/images/' + url,
+            url,
+            {
+                targetInputId: 'hinhAnh',
+                previewImgId: 'drinkImagePreview',
+                errorBoxId: 'drinkImageError',
+                fallbackSrc: '${pageContext.request.contextPath}/images/ca-phe-sua.jpg',
+                contextPath: '${pageContext.request.contextPath}',
+                maxDim: 560
+            }
+        );
     }
 
     function updateImagePreview(val) {
-        const preview = document.getElementById('drinkImagePreview');
-        if (!preview) return;
-        if (!val || val.trim() === '') {
-            preview.src = 'https://images.unsplash.com/photo-1541167760496-1628856ab772?w=500';
-        } else if (val.startsWith('http') || val.startsWith('data:') || val.startsWith('/')) {
-            preview.src = val;
-        } else {
-            preview.src = '${pageContext.request.contextPath}/admin/images/' + val;
-        }
+        CowImageValidator.updatePreviewImage(
+            document.getElementById('drinkImagePreview'),
+            val,
+            '${pageContext.request.contextPath}/images/ca-phe-sua.jpg',
+            '${pageContext.request.contextPath}'
+        );
+        CowImageValidator.validateTextInput('hinhAnh', 'drinkImageError');
     }
 </script>
 

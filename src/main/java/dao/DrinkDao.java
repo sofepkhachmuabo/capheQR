@@ -6,55 +6,157 @@ import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.TypedQuery;
 import utils.JpaUtils;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Lớp DAO thực hiện các thao tác CRUD trên bảng SanPham (Đồ uống).
+ * Lớp DAO thực hiện các thao tác CRUD trên bảng SanPham (Đồ uống & Combo).
  */
 public class DrinkDao {
 
     private static final Logger LOGGER = Logger.getLogger(DrinkDao.class.getName());
 
-    /**
-     * Lấy toàn bộ danh sách đồ uống.
-     * 
-     * @return List<Drink>
-     */
+    private void fetchComboItems(EntityManager em, List<Drink> drinks) {
+        if (drinks != null && !drinks.isEmpty()) {
+            em.createQuery("SELECT DISTINCT d FROM Drink d " +
+                           "LEFT JOIN FETCH d.comboItems ci " +
+                           "LEFT JOIN FETCH ci.childDrink " +
+                           "WHERE d IN :drinks", Drink.class)
+              .setParameter("drinks", drinks)
+              .getResultList();
+        }
+    }
+
     public List<Drink> findAll() {
         EntityManager em = JpaUtils.getEntityManager();
         try {
-            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category";
-            TypedQuery<Drink> query = em.createQuery(jpql, Drink.class);
-            return query.getResultList();
+            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category ORDER BY d.laCombo ASC, d.maSanPham ASC";
+            List<Drink> list = em.createQuery(jpql, Drink.class).getResultList();
+            fetchComboItems(em, list);
+            return list;
         } finally {
             em.close();
         }
     }
 
-    /**
-     * Lấy danh sách đồ uống đang kinh doanh (TrangThai = 'DangBan').
-     * 
-     * @return List<Drink>
-     */
     public List<Drink> findActive() {
         EntityManager em = JpaUtils.getEntityManager();
         try {
-            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category WHERE d.trangThai = 'DangBan'";
-            TypedQuery<Drink> query = em.createQuery(jpql, Drink.class);
-            return query.getResultList();
+            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category " +
+                          "WHERE d.trangThai = 'DangBan' " +
+                          "ORDER BY d.laCombo ASC, d.maSanPham ASC";
+            List<Drink> list = em.createQuery(jpql, Drink.class).getResultList();
+            fetchComboItems(em, list);
+            return list;
+        } finally {
+            em.close();
+        }
+    }
+
+    public List<Drink> findNonComboDrinks() {
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category " +
+                          "WHERE d.laCombo = false AND d.trangThai = 'DangBan' " +
+                          "ORDER BY d.maSanPham ASC";
+            return em.createQuery(jpql, Drink.class).getResultList();
+        } finally {
+            em.close();
+        }
+    }
+
+    public List<Drink> findCombos() {
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category " +
+                          "WHERE d.laCombo = true " +
+                          "ORDER BY d.maSanPham DESC";
+            List<Drink> list = em.createQuery(jpql, Drink.class).getResultList();
+            fetchComboItems(em, list);
+            return list;
+        } finally {
+            em.close();
+        }
+    }
+
+    public List<Drink> findSeasonalActive() {
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            String jpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category " +
+                          "WHERE d.trangThai = 'DangBan' AND d.noiBatTheoMua = true " +
+                          "ORDER BY d.thuTuTheoMua ASC, d.maSanPham ASC";
+            List<Drink> list = em.createQuery(jpql, Drink.class).getResultList();
+            fetchComboItems(em, list);
+            return list;
         } finally {
             em.close();
         }
     }
 
     /**
-     * Tìm đồ uống theo mã định danh.
-     * 
-     * @param id Mã đồ uống
-     * @return Drink
+     * Tự động thống kê Top món bán chạy nhất từ lịch sử ChiTietHoaDon (bỏ qua đơn DaHuy, chỉ lấy món DangBan).
      */
+    public List<Drink> findBestSellersActive(int limit) {
+        int safeLimit = (limit <= 0 || limit > 20) ? 4 : limit;
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            List<Object[]> rows = em.createQuery(
+                            "SELECT d.maSanPham, SUM(od.soLuong) " +
+                            "FROM OrderDetail od " +
+                            "JOIN od.order o " +
+                            "JOIN od.drink d " +
+                            "WHERE d.trangThai = 'DangBan' " +
+                            "AND (o.trangThai IS NULL OR o.trangThai <> 'DaHuy') " +
+                            "GROUP BY d.maSanPham " +
+                            "ORDER BY SUM(od.soLuong) DESC, COUNT(od.maChiTiet) DESC, d.maSanPham ASC",
+                            Object[].class)
+                    .setMaxResults(safeLimit)
+                    .getResultList();
+
+            if (rows.isEmpty()) {
+                return Collections.emptyList();
+            }
+
+            List<Integer> orderedIds = new ArrayList<>();
+            for (Object[] row : rows) {
+                if (row[0] instanceof Number) {
+                    orderedIds.add(((Number) row[0]).intValue());
+                }
+            }
+            if (orderedIds.isEmpty()) {
+                return Collections.emptyList();
+            }
+
+            List<Drink> fetched = em.createQuery(
+                            "SELECT d FROM Drink d LEFT JOIN FETCH d.category WHERE d.maSanPham IN :ids",
+                            Drink.class)
+                    .setParameter("ids", orderedIds)
+                    .getResultList();
+            fetchComboItems(em, fetched);
+
+            Map<Integer, Drink> byId = new HashMap<>();
+            for (Drink d : fetched) {
+                byId.put(d.getMaSanPham(), d);
+            }
+
+            List<Drink> ranked = new ArrayList<>();
+            for (Integer id : orderedIds) {
+                Drink match = byId.get(id);
+                if (match != null) {
+                    ranked.add(match);
+                }
+            }
+            return ranked;
+        } finally {
+            em.close();
+        }
+    }
+
     public Drink findById(int id) {
         EntityManager em = JpaUtils.getEntityManager();
         try {
@@ -64,12 +166,23 @@ public class DrinkDao {
         }
     }
 
-    /**
-     * Thêm mới một đồ uống vào cơ sở dữ liệu.
-     * 
-     * @param drink Đối tượng đồ uống cần thêm
-     * @return Drink đối tượng sau khi lưu (có kèm ID tự sinh)
-     */
+    public Drink findByIdWithCombo(int id) {
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            List<Drink> list = em.createQuery(
+                            "SELECT DISTINCT d FROM Drink d " +
+                            "LEFT JOIN FETCH d.category " +
+                            "LEFT JOIN FETCH d.comboItems ci " +
+                            "LEFT JOIN FETCH ci.childDrink " +
+                            "WHERE d.maSanPham = :id", Drink.class)
+                    .setParameter("id", id)
+                    .getResultList();
+            return list.isEmpty() ? null : list.get(0);
+        } finally {
+            em.close();
+        }
+    }
+
     public Drink create(Drink drink) {
         if (drink == null) {
             throw new IllegalArgumentException("Đối tượng đồ uống không được null.");
@@ -82,9 +195,7 @@ public class DrinkDao {
             tx.commit();
             return drink;
         } catch (Exception e) {
-            if (tx != null && tx.isActive()) {
-                tx.rollback();
-            }
+            if (tx != null && tx.isActive()) tx.rollback();
             LOGGER.log(Level.SEVERE, "Lỗi khi thêm đồ uống.", e);
             throw new RuntimeException("Lỗi khi thêm đồ uống.", e);
         } finally {
@@ -92,12 +203,6 @@ public class DrinkDao {
         }
     }
 
-    /**
-     * Cập nhật thông tin đồ uống.
-     * 
-     * @param drink Đối tượng đồ uống chứa thông tin mới
-     * @return Drink đối tượng sau khi cập nhật
-     */
     public Drink update(Drink drink) {
         if (drink == null) {
             throw new IllegalArgumentException("Đối tượng đồ uống không được null.");
@@ -110,9 +215,7 @@ public class DrinkDao {
             tx.commit();
             return updated;
         } catch (Exception e) {
-            if (tx != null && tx.isActive()) {
-                tx.rollback();
-            }
+            if (tx != null && tx.isActive()) tx.rollback();
             LOGGER.log(Level.SEVERE, "Lỗi khi cập nhật đồ uống.", e);
             throw new RuntimeException("Lỗi khi cập nhật đồ uống.", e);
         } finally {
@@ -120,11 +223,6 @@ public class DrinkDao {
         }
     }
 
-    /**
-     * Xóa đồ uống theo mã định danh.
-     * 
-     * @param id Mã đồ uống cần xóa
-     */
     public void delete(int id) {
         EntityManager em = JpaUtils.getEntityManager();
         EntityTransaction tx = em.getTransaction();
@@ -136,11 +234,9 @@ public class DrinkDao {
             }
             tx.commit();
         } catch (Exception e) {
-            if (tx != null && tx.isActive()) {
-                tx.rollback();
-            }
+            if (tx != null && tx.isActive()) tx.rollback();
             LOGGER.log(Level.SEVERE, "Lỗi khi xóa đồ uống id=" + id, e);
-            throw new RuntimeException("Lỗi khi xóa đồ uống.", e);
+            throw new RuntimeException("Không thể xóa món đang thuộc hóa đơn hoặc combo.", e);
         } finally {
             em.close();
         }

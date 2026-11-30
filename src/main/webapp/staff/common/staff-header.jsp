@@ -354,6 +354,18 @@
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a class="nav-link ${currentTab == 'recipes' ? 'active' : ''}" href="${pageContext.request.contextPath}/staff/recipes">
+                        <i class="bi bi-journal-text"></i>
+                        <span>Công Thức Nước</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link ${currentTab == 'combos' ? 'active' : ''}" href="${pageContext.request.contextPath}/staff/combos">
+                        <i class="bi bi-collection"></i>
+                        <span>Quản Lý Combo</span>
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a class="nav-link ${currentTab == 'chat' ? 'active' : ''}" href="${pageContext.request.contextPath}/staff/chat">
                         <i class="bi bi-chat-dots"></i>
                         <span>Chat Khách Hàng</span>
