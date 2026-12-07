@@ -40,10 +40,65 @@
         <!-- Cột Danh sách đồ uống (Chiếm 8 phần cột trên màn hình lớn) -->
         <div class="col-12 col-lg-8">
             <div class="custom-card shadow-sm border-0" style="border-radius: 14px;">
-                <div class="card-title-container d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+                <div class="card-title-container d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 border-bottom pb-2">
                     <h5 class="custom-card-title fw-bold text-dark mb-0"><i class="bi bi-list-stars me-2 text-warning"></i>Danh Sách Đồ Uống</h5>
-                    <span class="badge bg-secondary-subtle text-dark border">${drinks.size()} món</span>
+                    <span class="badge bg-secondary-subtle text-dark border">
+                        <c:choose>
+                            <c:when test="${drinkPageResult.totalItems > 0}">
+                                Hiển thị ${drinkPageResult.startItem}–${drinkPageResult.endItem} / ${drinkPageResult.totalItems} món
+                            </c:when>
+                            <c:otherwise>0 món</c:otherwise>
+                        </c:choose>
+                    </span>
                 </div>
+
+                <!-- Thanh tìm kiếm kết hợp (Tên món, Danh mục, Trạng thái) & phân trang đồ uống -->
+                <form action="${pageContext.request.contextPath}/admin/drinks" method="get"
+                      class="row g-2 align-items-end mb-3 p-3 bg-light rounded-3 border" aria-label="Tìm kiếm đồ uống">
+                    <div class="col-12 col-sm-6 col-xl-4">
+                        <label for="drinkKeyword" class="form-label small fw-semibold text-secondary mb-1">Tên đồ uống</label>
+                        <input type="text" class="form-control form-control-sm" id="drinkKeyword" name="keyword"
+                               value="<c:out value='${searchKeyword}' />" placeholder="Nhập tên món nước...">
+                    </div>
+                    <div class="col-6 col-sm-6 col-xl-2">
+                        <label for="drinkCatFilter" class="form-label small fw-semibold text-secondary mb-1">Danh mục</label>
+                        <select class="form-select form-select-sm" id="drinkCatFilter" name="categoryId">
+                            <option value="" ${empty searchCategoryId ? 'selected' : ''}>Tất cả</option>
+                            <c:forEach var="cat" items="${categories}">
+                                <option value="${cat.maDanhMuc}" ${searchCategoryId == cat.maDanhMuc ? 'selected' : ''}>
+                                    <c:out value="${cat.tenDanhMuc}" />
+                                </option>
+                            </c:forEach>
+                        </select>
+                    </div>
+                    <div class="col-6 col-sm-4 col-xl-2">
+                        <label for="drinkStatusFilter" class="form-label small fw-semibold text-secondary mb-1">Trạng thái</label>
+                        <select class="form-select form-select-sm" id="drinkStatusFilter" name="status">
+                            <option value="" ${empty searchDrinkStatus ? 'selected' : ''}>Tất cả</option>
+                            <option value="DangBan" ${searchDrinkStatus == 'DangBan' ? 'selected' : ''}>Đang bán</option>
+                            <option value="NgungBan" ${searchDrinkStatus == 'NgungBan' ? 'selected' : ''}>Ngừng bán</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-sm-4 col-xl-2">
+                        <label for="drinkPageSize" class="form-label small fw-semibold text-secondary mb-1">Hiển thị</label>
+                        <select class="form-select form-select-sm" id="drinkPageSize" name="size" onchange="this.form.submit()">
+                            <option value="5" ${drinkPageResult.pageSize == 5 ? 'selected' : ''}>5 / trang</option>
+                            <option value="10" ${drinkPageResult.pageSize == 10 ? 'selected' : ''}>10 / trang</option>
+                            <option value="20" ${drinkPageResult.pageSize == 20 ? 'selected' : ''}>20 / trang</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-sm-4 col-xl-2 d-flex gap-1">
+                        <button type="submit" class="btn btn-sm btn-warning fw-semibold text-dark flex-grow-1" style="min-height: 31px;">
+                            <i class="bi bi-search me-1"></i>Tìm
+                        </button>
+                        <c:if test="${hasDrinkFilter || drinkPageResult.pageSize != 5}">
+                            <a href="${pageContext.request.contextPath}/admin/drinks" class="btn btn-sm btn-outline-secondary"
+                               title="Đặt lại bộ lọc" aria-label="Đặt lại bộ lọc">
+                                <i class="bi bi-arrow-counterclockwise"></i>
+                            </a>
+                        </c:if>
+                    </div>
+                </form>
                 
                 <div class="table-responsive">
                     <table class="table custom-table align-middle">
@@ -112,8 +167,17 @@
                                         </c:choose>
                                     </td>
                                     <td class="text-center">
-                                        <!-- Nút sửa món -->
-                                        <a href="${pageContext.request.contextPath}/admin/drinks?action=edit&id=${drink.maSanPham}" 
+                                        <!-- Nút sửa món (giữ bộ lọc & trang hiện tại) -->
+                                        <c:url var="editDrinkUrl" value="/admin/drinks">
+                                            <c:param name="action" value="edit" />
+                                            <c:param name="id" value="${drink.maSanPham}" />
+                                            <c:if test="${not empty searchKeyword}"><c:param name="keyword" value="${searchKeyword}" /></c:if>
+                                            <c:if test="${not empty searchCategoryId}"><c:param name="categoryId" value="${searchCategoryId}" /></c:if>
+                                            <c:if test="${not empty searchDrinkStatus}"><c:param name="status" value="${searchDrinkStatus}" /></c:if>
+                                            <c:param name="page" value="${drinkPageResult.page}" />
+                                            <c:param name="size" value="${drinkPageResult.pageSize}" />
+                                        </c:url>
+                                        <a href="${editDrinkUrl}" 
                                            class="btn btn-sm btn-outline-warning action-btn" title="Chỉnh sửa thông tin & ảnh">
                                             <i class="bi bi-pencil-square"></i>
                                         </a>
@@ -129,14 +193,68 @@
                             <c:if test="${empty drinks}">
                                 <tr>
                                     <td colspan="6" class="text-center py-5 text-muted">
-                                        <i class="bi bi-inbox fs-1 d-block mb-3"></i>
-                                        Chưa có đồ uống nào trong cơ sở dữ liệu. Hãy thêm món mới bên cạnh!
+                                        <i class="bi bi-search fs-1 d-block mb-3 text-secondary"></i>
+                                        <c:choose>
+                                            <c:when test="${hasDrinkFilter}">
+                                                <div class="fw-semibold text-dark mb-1">Không tìm thấy đồ uống nào phù hợp với tiêu chí lọc.</div>
+                                                <div class="small mb-3">Hãy thử đổi tên món, danh mục hoặc trạng thái kinh doanh.</div>
+                                                <a href="${pageContext.request.contextPath}/admin/drinks" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                                    <i class="bi bi-arrow-counterclockwise me-1"></i>Xóa bộ lọc
+                                                </a>
+                                            </c:when>
+                                            <c:otherwise>
+                                                Chưa có đồ uống nào trong cơ sở dữ liệu. Hãy thêm món mới bên cạnh!
+                                            </c:otherwise>
+                                        </c:choose>
                                     </td>
                                 </tr>
                             </c:if>
                         </tbody>
                     </table>
                 </div>
+
+                <!-- Phân trang Đồ uống -->
+                <c:if test="${drinkPageResult.totalPages > 1}">
+                    <nav aria-label="Phân trang đồ uống" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
+                        <small class="text-muted">Trang <strong>${drinkPageResult.page}</strong> / ${drinkPageResult.totalPages} (${drinkPageResult.totalItems} món)</small>
+                        <ul class="pagination pagination-sm mb-0">
+                            <c:url var="prevDrinkUrl" value="/admin/drinks">
+                                <c:if test="${not empty searchKeyword}"><c:param name="keyword" value="${searchKeyword}" /></c:if>
+                                <c:if test="${not empty searchCategoryId}"><c:param name="categoryId" value="${searchCategoryId}" /></c:if>
+                                <c:if test="${not empty searchDrinkStatus}"><c:param name="status" value="${searchDrinkStatus}" /></c:if>
+                                <c:param name="size" value="${drinkPageResult.pageSize}" />
+                                <c:param name="page" value="${drinkPageResult.page - 1}" />
+                            </c:url>
+                            <li class="page-item ${!drinkPageResult.hasPrevious ? 'disabled' : ''}">
+                                <a class="page-link" href="${drinkPageResult.hasPrevious ? prevDrinkUrl : '#'}" aria-label="Trang trước">&laquo; Trước</a>
+                            </li>
+
+                            <c:forEach begin="1" end="${drinkPageResult.totalPages}" var="p">
+                                <c:url var="pDrinkUrl" value="/admin/drinks">
+                                    <c:if test="${not empty searchKeyword}"><c:param name="keyword" value="${searchKeyword}" /></c:if>
+                                    <c:if test="${not empty searchCategoryId}"><c:param name="categoryId" value="${searchCategoryId}" /></c:if>
+                                    <c:if test="${not empty searchDrinkStatus}"><c:param name="status" value="${searchDrinkStatus}" /></c:if>
+                                    <c:param name="size" value="${drinkPageResult.pageSize}" />
+                                    <c:param name="page" value="${p}" />
+                                </c:url>
+                                <li class="page-item ${p == drinkPageResult.page ? 'active' : ''}">
+                                    <a class="page-link" href="${pDrinkUrl}">${p}</a>
+                                </li>
+                            </c:forEach>
+
+                            <c:url var="nextDrinkUrl" value="/admin/drinks">
+                                <c:if test="${not empty searchKeyword}"><c:param name="keyword" value="${searchKeyword}" /></c:if>
+                                <c:if test="${not empty searchCategoryId}"><c:param name="categoryId" value="${searchCategoryId}" /></c:if>
+                                <c:if test="${not empty searchDrinkStatus}"><c:param name="status" value="${searchDrinkStatus}" /></c:if>
+                                <c:param name="size" value="${drinkPageResult.pageSize}" />
+                                <c:param name="page" value="${drinkPageResult.page + 1}" />
+                            </c:url>
+                            <li class="page-item ${!drinkPageResult.hasNext ? 'disabled' : ''}">
+                                <a class="page-link" href="${drinkPageResult.hasNext ? nextDrinkUrl : '#'}" aria-label="Trang sau">Sau &raquo;</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </c:if>
             </div>
         </div>
 

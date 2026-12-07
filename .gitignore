@@ -10,6 +10,7 @@
 *.csv
 *.xlsx
 *.xls
+*.sql
 *.dump
 *.bak
 *.sqlite

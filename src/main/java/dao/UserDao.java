@@ -5,8 +5,13 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.TypedQuery;
 import utils.JpaUtils;
+import utils.PageResult;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -16,6 +21,55 @@ import java.util.logging.Logger;
 public class UserDao {
 
     private static final Logger LOGGER = Logger.getLogger(UserDao.class.getName());
+    private static final Set<String> ALLOWED_STATUSES = Set.of("HoatDong", "Khoa");
+
+    /**
+     * Tìm kiếm nhân viên kết hợp theo Tên, Email, Trạng thái và phân trang an toàn phía DB.
+     */
+    public PageResult<User> searchEmployees(String name, String email, String status, int page, int pageSize) {
+        int safeSize = PageResult.normalizePageSize(pageSize);
+        int requestedPage = PageResult.normalizePage(page);
+        String namePattern = PageResult.toLikePattern(name);
+        String emailPattern = PageResult.toLikePattern(email);
+        String safeStatus = PageResult.normalizeWhitelistedValue(status, ALLOWED_STATUSES);
+
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        Map<String, Object> params = new HashMap<>();
+        if (namePattern != null) {
+            where.append(" AND LOWER(u.hoTen) LIKE :namePattern ESCAPE '!'");
+            params.put("namePattern", namePattern);
+        }
+        if (emailPattern != null) {
+            where.append(" AND LOWER(u.email) LIKE :emailPattern ESCAPE '!'");
+            params.put("emailPattern", emailPattern);
+        }
+        if (safeStatus != null) {
+            where.append(" AND u.trangThai = :status");
+            params.put("status", safeStatus);
+        }
+
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            TypedQuery<Long> countQuery = em.createQuery("SELECT COUNT(u) FROM User u" + where, Long.class);
+            params.forEach(countQuery::setParameter);
+            long totalItems = countQuery.getSingleResult();
+
+            if (totalItems == 0L) {
+                return new PageResult<>(Collections.emptyList(), 1, safeSize, 0L);
+            }
+
+            int effectivePage = PageResult.clampPage(requestedPage, totalItems, safeSize);
+            String dataJpql = "SELECT u FROM User u LEFT JOIN FETCH u.role" + where + " ORDER BY u.maNguoiDung ASC";
+            TypedQuery<User> dataQuery = em.createQuery(dataJpql, User.class);
+            params.forEach(dataQuery::setParameter);
+            dataQuery.setFirstResult((effectivePage - 1) * safeSize);
+            dataQuery.setMaxResults(safeSize);
+
+            return new PageResult<>(dataQuery.getResultList(), effectivePage, safeSize, totalItems);
+        } finally {
+            em.close();
+        }
+    }
 
     /**
      * Lấy danh sách toàn bộ người dùng.

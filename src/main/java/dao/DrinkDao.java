@@ -5,12 +5,14 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.TypedQuery;
 import utils.JpaUtils;
+import utils.PageResult;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -20,6 +22,57 @@ import java.util.logging.Logger;
 public class DrinkDao {
 
     private static final Logger LOGGER = Logger.getLogger(DrinkDao.class.getName());
+    private static final Set<String> ALLOWED_STATUSES = Set.of("DangBan", "NgungBan");
+
+    /**
+     * Tìm kiếm đồ uống kết hợp theo Tên món, Danh mục, Trạng thái và phân trang an toàn phía DB.
+     */
+    public PageResult<Drink> searchDrinks(String keyword, Integer categoryId, String status, int page, int pageSize) {
+        int safeSize = PageResult.normalizePageSize(pageSize);
+        int requestedPage = PageResult.normalizePage(page);
+        String keywordPattern = PageResult.toLikePattern(keyword);
+        String safeStatus = PageResult.normalizeWhitelistedValue(status, ALLOWED_STATUSES);
+
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        Map<String, Object> params = new HashMap<>();
+        if (keywordPattern != null) {
+            where.append(" AND LOWER(d.tenSanPham) LIKE :keywordPattern ESCAPE '!'");
+            params.put("keywordPattern", keywordPattern);
+        }
+        if (categoryId != null && categoryId > 0) {
+            where.append(" AND d.category.maDanhMuc = :categoryId");
+            params.put("categoryId", categoryId);
+        }
+        if (safeStatus != null) {
+            where.append(" AND d.trangThai = :status");
+            params.put("status", safeStatus);
+        }
+
+        EntityManager em = JpaUtils.getEntityManager();
+        try {
+            TypedQuery<Long> countQuery = em.createQuery("SELECT COUNT(d) FROM Drink d" + where, Long.class);
+            params.forEach(countQuery::setParameter);
+            long totalItems = countQuery.getSingleResult();
+
+            if (totalItems == 0L) {
+                return new PageResult<>(Collections.emptyList(), 1, safeSize, 0L);
+            }
+
+            int effectivePage = PageResult.clampPage(requestedPage, totalItems, safeSize);
+            String dataJpql = "SELECT d FROM Drink d LEFT JOIN FETCH d.category"
+                    + where + " ORDER BY d.laCombo ASC, d.maSanPham ASC";
+            TypedQuery<Drink> dataQuery = em.createQuery(dataJpql, Drink.class);
+            params.forEach(dataQuery::setParameter);
+            dataQuery.setFirstResult((effectivePage - 1) * safeSize);
+            dataQuery.setMaxResults(safeSize);
+
+            List<Drink> items = dataQuery.getResultList();
+            fetchComboItems(em, items);
+            return new PageResult<>(items, effectivePage, safeSize, totalItems);
+        } finally {
+            em.close();
+        }
+    }
 
     private void fetchComboItems(EntityManager em, List<Drink> drinks) {
         if (drinks != null && !drinks.isEmpty()) {

@@ -263,7 +263,7 @@
                                             <td class="text-end">
                                                 <div class="d-flex align-items-center justify-content-end gap-2">
                                                     <div class="progress flex-grow-1 d-none d-sm-flex" style="height: 6px; max-width: 76px; background-color: rgba(45, 26, 18, 0.08);">
-                                                        <div class="progress-bar" role="progressbar" style="width: ${item.sharePercent}%; background-color: var(--primary-color);" aria-valuenow="${item.sharePercent}" aria-valuemin="0" aria-valuemax="100"></div>
+                                                        <div class="progress-bar" role="progressbar" data-progress-width="${item.sharePercent}" style="width: 0%; background-color: var(--primary-color);" aria-valuenow="${item.sharePercent}" aria-valuemin="0" aria-valuemax="100"></div>
                                                     </div>
                                                     <span class="fw-semibold" style="color: var(--text-dark);">
                                                         <fmt:formatNumber value="${item.sharePercent}" maxFractionDigits="1" minFractionDigits="1" />%
@@ -298,10 +298,26 @@
     </div>
 </div>
 
+<!-- Dữ liệu JSON biểu đồ truyền an toàn qua thuộc tính data-* (tránh EL trong JS) -->
+<div id="bestSellerChartPayload"
+     class="d-none"
+     data-labels='<c:out value="${not empty chartLabelsJson ? chartLabelsJson : \'[]\'}" />'
+     data-qty='<c:out value="${not empty chartQtyJson ? chartQtyJson : \'[]\'}" />'
+     data-orders='<c:out value="${not empty chartOrderCountJson ? chartOrderCountJson : \'[]\'}" />'
+     data-share='<c:out value="${not empty chartShareJson ? chartShareJson : \'[]\'}" />'></div>
+
 <!-- Chart.js CDN -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
     document.addEventListener('DOMContentLoaded', function () {
+        // Gán độ rộng thanh tỷ trọng từ data-progress-width (tránh EL trong inline CSS)
+        document.querySelectorAll('.progress-bar[data-progress-width]').forEach(function (bar) {
+            const pct = parseFloat(bar.getAttribute('data-progress-width'));
+            if (!isNaN(pct)) {
+                bar.style.width = Math.min(100, Math.max(0, pct)) + '%';
+            }
+        });
+
         // Chống double-submit ở bộ lọc
         const filterForm = document.getElementById('bestSellersFilterForm');
         const filterBtn = document.getElementById('filterSubmitBtn');
@@ -313,10 +329,21 @@
             });
         }
 
-        const chartLabels = ${not empty chartLabelsJson ? chartLabelsJson : '[]'};
-        const chartQty = ${not empty chartQtyJson ? chartQtyJson : '[]'};
-        const chartOrderCount = ${not empty chartOrderCountJson ? chartOrderCountJson : '[]'};
-        const chartShare = ${not empty chartShareJson ? chartShareJson : '[]'};
+        function parseChartJson(raw) {
+            if (!raw) return [];
+            try {
+                const parsed = JSON.parse(raw);
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        const payloadEl = document.getElementById('bestSellerChartPayload');
+        const chartLabels = parseChartJson(payloadEl ? payloadEl.getAttribute('data-labels') : '[]');
+        const chartQty = parseChartJson(payloadEl ? payloadEl.getAttribute('data-qty') : '[]');
+        const chartOrderCount = parseChartJson(payloadEl ? payloadEl.getAttribute('data-orders') : '[]');
+        const chartShare = parseChartJson(payloadEl ? payloadEl.getAttribute('data-share') : '[]');
 
         if (typeof Chart === 'undefined' || !Array.isArray(chartLabels) || chartLabels.length === 0) {
             return;

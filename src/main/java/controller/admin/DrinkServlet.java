@@ -16,6 +16,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import service.ComboService;
 import utils.JpaUtils;
+import utils.PageResult;
 
 import java.io.IOException;
 import java.time.LocalDate;
@@ -28,6 +29,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -387,10 +389,31 @@ public class DrinkServlet extends HttpServlet {
         response.sendRedirect(request.getContextPath() + "/admin/drinks?view=categories#seasonalSection");
     }
 
-    // Hiển thị danh sách đồ uống
+    private static final Set<String> ALLOWED_SEARCH_STATUSES = Set.of("DangBan", "NgungBan");
+
+    // Hiển thị danh sách đồ uống (có tìm kiếm kết hợp + phân trang phía DB)
     private void listDrinks(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
-        request.setAttribute("drinks", drinkDao.findAll());
+        String rawKeyword = request.getParameter("keyword");
+        String keyword = (rawKeyword != null && !rawKeyword.trim().isEmpty()) ? rawKeyword.trim() : null;
+        Integer categoryId = parseIntSafe(request.getParameter("categoryId"));
+        if (categoryId != null && categoryId <= 0) {
+            categoryId = null;
+        }
+        String status = PageResult.normalizeWhitelistedValue(
+                request.getParameter("status"), ALLOWED_SEARCH_STATUSES);
+        int page = PageResult.normalizePage(request.getParameter("page"));
+        int pageSize = PageResult.normalizePageSize(request.getParameter("size"));
+
+        PageResult<Drink> pageResult = drinkDao.searchDrinks(keyword, categoryId, status, page, pageSize);
+
+        request.setAttribute("drinks", pageResult.getItems());
+        request.setAttribute("drinkPageResult", pageResult);
+        request.setAttribute("searchKeyword", keyword != null ? keyword : "");
+        request.setAttribute("searchCategoryId", categoryId);
+        request.setAttribute("searchDrinkStatus", status != null ? status : "");
+        request.setAttribute("hasDrinkFilter",
+                keyword != null || categoryId != null || status != null);
         request.setAttribute("categories", categoryDao.findAll());
         request.getRequestDispatcher("/admin/drinks.jsp").forward(request, response);
     }

@@ -31,10 +31,59 @@
         <!-- Cột Danh sách nhân viên (Chiếm 8/12 cột trên màn hình lớn) -->
         <div class="col-12 col-lg-8">
             <div class="custom-card">
-                <div class="card-title-container">
+                <div class="card-title-container flex-wrap gap-2">
                     <h5 class="custom-card-title"><i class="bi bi-list-task me-2 text-warning"></i>Danh Sách Nhân Viên</h5>
-                    <span class="badge bg-secondary-subtle text-dark border">${employees.size()} thành viên</span>
+                    <span class="badge bg-secondary-subtle text-dark border">
+                        <c:choose>
+                            <c:when test="${empPageResult.totalItems > 0}">
+                                Hiển thị ${empPageResult.startItem}–${empPageResult.endItem} / ${empPageResult.totalItems} thành viên
+                            </c:when>
+                            <c:otherwise>0 thành viên</c:otherwise>
+                        </c:choose>
+                    </span>
                 </div>
+
+                <!-- Thanh tìm kiếm kết hợp (Tên nhân viên, Email, Trạng thái) & chọn số dòng/trang -->
+                <form action="${pageContext.request.contextPath}/admin/employees" method="get"
+                      class="row g-2 align-items-end mb-3 p-3 bg-light rounded-3 border" aria-label="Tìm kiếm nhân viên">
+                    <div class="col-12 col-sm-6 col-xl-3">
+                        <label for="searchName" class="form-label small fw-semibold text-secondary mb-1">Tên nhân viên</label>
+                        <input type="text" class="form-control form-control-sm" id="searchName" name="searchName"
+                               value="<c:out value='${searchName}' />" placeholder="Nhập tên nhân viên...">
+                    </div>
+                    <div class="col-12 col-sm-6 col-xl-3">
+                        <label for="searchEmail" class="form-label small fw-semibold text-secondary mb-1">Email</label>
+                        <input type="text" class="form-control form-control-sm" id="searchEmail" name="searchEmail"
+                               value="<c:out value='${searchEmail}' />" placeholder="Nhập email...">
+                    </div>
+                    <div class="col-6 col-sm-4 col-xl-2">
+                        <label for="searchStatus" class="form-label small fw-semibold text-secondary mb-1">Trạng thái</label>
+                        <select class="form-select form-select-sm" id="searchStatus" name="searchStatus">
+                            <option value="" ${empty searchStatus ? 'selected' : ''}>Tất cả</option>
+                            <option value="HoatDong" ${searchStatus == 'HoatDong' ? 'selected' : ''}>Hoạt động</option>
+                            <option value="Khoa" ${searchStatus == 'Khoa' ? 'selected' : ''}>Đã khóa</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-sm-4 col-xl-2">
+                        <label for="empPageSize" class="form-label small fw-semibold text-secondary mb-1">Hiển thị</label>
+                        <select class="form-select form-select-sm" id="empPageSize" name="size" onchange="this.form.submit()">
+                            <option value="5" ${empPageResult.pageSize == 5 ? 'selected' : ''}>5 / trang</option>
+                            <option value="10" ${empPageResult.pageSize == 10 ? 'selected' : ''}>10 / trang</option>
+                            <option value="20" ${empPageResult.pageSize == 20 ? 'selected' : ''}>20 / trang</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-sm-4 col-xl-2 d-flex gap-1">
+                        <button type="submit" class="btn btn-sm btn-warning fw-semibold text-dark flex-grow-1" style="min-height: 31px;">
+                            <i class="bi bi-search me-1"></i>Tìm
+                        </button>
+                        <c:if test="${hasEmpFilter || empPageResult.pageSize != 5}">
+                            <a href="${pageContext.request.contextPath}/admin/employees" class="btn btn-sm btn-outline-secondary"
+                               title="Đặt lại bộ lọc" aria-label="Đặt lại bộ lọc">
+                                <i class="bi bi-arrow-counterclockwise"></i>
+                            </a>
+                        </c:if>
+                    </div>
+                </form>
                 
                 <div class="table-responsive">
                     <table class="table custom-table align-middle">
@@ -100,15 +149,24 @@
                                         </c:choose>
                                     </td>
                                     <td class="text-center">
-                                        <!-- Nút sửa nhân viên -->
-                                        <a href="${pageContext.request.contextPath}/admin/employees?action=edit&id=${emp.maNguoiDung}" 
+                                        <!-- Nút sửa nhân viên (giữ bộ lọc & trang hiện tại) -->
+                                        <c:url var="editEmpUrl" value="/admin/employees">
+                                            <c:param name="action" value="edit" />
+                                            <c:param name="id" value="${emp.maNguoiDung}" />
+                                            <c:if test="${not empty searchName}"><c:param name="searchName" value="${searchName}" /></c:if>
+                                            <c:if test="${not empty searchEmail}"><c:param name="searchEmail" value="${searchEmail}" /></c:if>
+                                            <c:if test="${not empty searchStatus}"><c:param name="searchStatus" value="${searchStatus}" /></c:if>
+                                            <c:param name="page" value="${empPageResult.page}" />
+                                            <c:param name="size" value="${empPageResult.pageSize}" />
+                                        </c:url>
+                                        <a href="${editEmpUrl}" 
                                            class="btn btn-sm btn-outline-warning action-btn" title="Chỉnh sửa">
                                             <i class="bi bi-pencil-square"></i>
                                         </a>
                                         <!-- Nút xóa nhân viên -->
                                         <a href="${pageContext.request.contextPath}/admin/employees?action=delete&id=${emp.maNguoiDung}" 
                                            class="btn btn-sm btn-outline-danger action-btn" title="Xóa"
-                                           onclick="return confirm('Bạn có chắc chắn muốn xóa nhân viên \'${emp.hoTen}\' này không?');">
+                                           onclick="return confirm('Bạn có chắc chắn muốn xóa nhân viên này không?');">
                                             <i class="bi bi-trash"></i>
                                         </a>
                                     </td>
@@ -117,14 +175,68 @@
                             <c:if test="${empty employees}">
                                 <tr>
                                     <td colspan="6" class="text-center py-5 text-muted">
-                                        <i class="bi bi-inbox fs-1 d-block mb-3"></i>
-                                        Chưa có tài khoản nhân sự nào trong cơ sở dữ liệu. Hãy thêm mới bên cạnh!
+                                        <i class="bi bi-search fs-1 d-block mb-3 text-secondary"></i>
+                                        <c:choose>
+                                            <c:when test="${hasEmpFilter}">
+                                                <div class="fw-semibold text-dark mb-1">Không tìm thấy nhân viên nào phù hợp với tiêu chí tìm kiếm.</div>
+                                                <div class="small mb-3">Hãy thử thay đổi tên, email hoặc trạng thái lọc.</div>
+                                                <a href="${pageContext.request.contextPath}/admin/employees" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                                                    <i class="bi bi-arrow-counterclockwise me-1"></i>Xóa bộ lọc
+                                                </a>
+                                            </c:when>
+                                            <c:otherwise>
+                                                Chưa có tài khoản nhân sự nào trong cơ sở dữ liệu. Hãy thêm mới bên cạnh!
+                                            </c:otherwise>
+                                        </c:choose>
                                     </td>
                                 </tr>
                             </c:if>
                         </tbody>
                     </table>
                 </div>
+
+                <!-- Phân trang Nhân viên -->
+                <c:if test="${empPageResult.totalPages > 1}">
+                    <nav aria-label="Phân trang nhân viên" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top">
+                        <small class="text-muted">Trang <strong>${empPageResult.page}</strong> / ${empPageResult.totalPages} (${empPageResult.totalItems} nhân viên)</small>
+                        <ul class="pagination pagination-sm mb-0">
+                            <c:url var="prevEmpUrl" value="/admin/employees">
+                                <c:if test="${not empty searchName}"><c:param name="searchName" value="${searchName}" /></c:if>
+                                <c:if test="${not empty searchEmail}"><c:param name="searchEmail" value="${searchEmail}" /></c:if>
+                                <c:if test="${not empty searchStatus}"><c:param name="searchStatus" value="${searchStatus}" /></c:if>
+                                <c:param name="size" value="${empPageResult.pageSize}" />
+                                <c:param name="page" value="${empPageResult.page - 1}" />
+                            </c:url>
+                            <li class="page-item ${!empPageResult.hasPrevious ? 'disabled' : ''}">
+                                <a class="page-link" href="${empPageResult.hasPrevious ? prevEmpUrl : '#'}" aria-label="Trang trước">&laquo; Trước</a>
+                            </li>
+
+                            <c:forEach begin="1" end="${empPageResult.totalPages}" var="p">
+                                <c:url var="pEmpUrl" value="/admin/employees">
+                                    <c:if test="${not empty searchName}"><c:param name="searchName" value="${searchName}" /></c:if>
+                                    <c:if test="${not empty searchEmail}"><c:param name="searchEmail" value="${searchEmail}" /></c:if>
+                                    <c:if test="${not empty searchStatus}"><c:param name="searchStatus" value="${searchStatus}" /></c:if>
+                                    <c:param name="size" value="${empPageResult.pageSize}" />
+                                    <c:param name="page" value="${p}" />
+                                </c:url>
+                                <li class="page-item ${p == empPageResult.page ? 'active' : ''}">
+                                    <a class="page-link" href="${pEmpUrl}">${p}</a>
+                                </li>
+                            </c:forEach>
+
+                            <c:url var="nextEmpUrl" value="/admin/employees">
+                                <c:if test="${not empty searchName}"><c:param name="searchName" value="${searchName}" /></c:if>
+                                <c:if test="${not empty searchEmail}"><c:param name="searchEmail" value="${searchEmail}" /></c:if>
+                                <c:if test="${not empty searchStatus}"><c:param name="searchStatus" value="${searchStatus}" /></c:if>
+                                <c:param name="size" value="${empPageResult.pageSize}" />
+                                <c:param name="page" value="${empPageResult.page + 1}" />
+                            </c:url>
+                            <li class="page-item ${!empPageResult.hasNext ? 'disabled' : ''}">
+                                <a class="page-link" href="${empPageResult.hasNext ? nextEmpUrl : '#'}" aria-label="Trang sau">Sau &raquo;</a>
+                            </li>
+                        </ul>
+                    </nav>
+                </c:if>
             </div>
         </div>
 

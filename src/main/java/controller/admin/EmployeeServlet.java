@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import utils.JpaUtils;
+import utils.PageResult;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -23,6 +24,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -126,10 +128,28 @@ public class EmployeeServlet extends HttpServlet {
         request.getRequestDispatcher("/admin/roles.jsp").forward(request, response);
     }
 
-    // Helper dùng chung nạp danh sách nhân viên + vai trò và forward sang JSP
+    private static final Set<String> ALLOWED_SEARCH_STATUSES = Set.of("HoatDong", "Khoa");
+
+    // Helper dùng chung nạp danh sách nhân viên (có tìm kiếm + phân trang) + vai trò và forward sang JSP
     private void listEmployees(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
-        request.setAttribute("employees", userDao.findAll());
+        String searchName = trimOrNull(request.getParameter("searchName"));
+        String searchEmail = trimOrNull(request.getParameter("searchEmail"));
+        String searchStatus = PageResult.normalizeWhitelistedValue(
+                request.getParameter("searchStatus"), ALLOWED_SEARCH_STATUSES);
+        int page = PageResult.normalizePage(request.getParameter("page"));
+        int pageSize = PageResult.normalizePageSize(request.getParameter("size"));
+
+        PageResult<User> pageResult = userDao.searchEmployees(
+                searchName, searchEmail, searchStatus, page, pageSize);
+
+        request.setAttribute("employees", pageResult.getItems());
+        request.setAttribute("empPageResult", pageResult);
+        request.setAttribute("searchName", searchName != null ? searchName : "");
+        request.setAttribute("searchEmail", searchEmail != null ? searchEmail : "");
+        request.setAttribute("searchStatus", searchStatus != null ? searchStatus : "");
+        request.setAttribute("hasEmpFilter",
+                searchName != null || searchEmail != null || searchStatus != null);
         request.setAttribute("roles", roleDao.findAll());
         request.getRequestDispatcher("/admin/employees.jsp").forward(request, response);
     }
