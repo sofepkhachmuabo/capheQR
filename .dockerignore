@@ -1,0 +1,53 @@
+# Git & Local AI Memory
+.git/
+.gitignore
+.antigravity/
+
+# Documentation & Reports
+docs/
+*.md
+*.docx
+*.xlsx
+*.xls
+*.pdf
+
+# Build Outputs & IDE Metadata
+target/
+build/
+.settings/
+.classpath
+.project
+
+# Logs, Temp & Sensitive Data / Database Files
+*.log
+*.sql
+*.csv
+*.dump
+*.bak
+*.sqlite
+*.db
+*.jsonl
+logs/
+temp/
+tmp/
+backups/
+uploads/
+public/uploads/
+storage/
+media/
+user_data/
+exports/
+
+# Local Environment & Real Credentials (never bake into image)
+.env
+.env.*
+src/main/java/META-INF/persistence.xml
+
+# Container & OS Noise
+Dockerfile
+Dockerfile.*
+.dockerignore
+docker-compose*.yml
+compose*.yaml
+.DS_Store
+Thumbs.db

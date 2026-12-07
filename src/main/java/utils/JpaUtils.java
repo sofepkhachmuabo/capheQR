@@ -15,23 +15,33 @@ import java.util.logging.Logger;
 public class JpaUtils {
     private static final Logger LOGGER = Logger.getLogger(JpaUtils.class.getName());
     private static final String DEFAULT_PERSISTENCE_UNIT_NAME = "CoffeeShopPU";
-    private static final EntityManagerFactory factory;
+    private static final Object FACTORY_LOCK = new Object();
+    private static volatile EntityManagerFactory factory;
 
-    static {
-        try {
-            String puName = resolveConfig("JPA_PU_NAME");
-            if (puName == null) {
-                puName = DEFAULT_PERSISTENCE_UNIT_NAME;
+    private static EntityManagerFactory getOrInitFactory() {
+        EntityManagerFactory current = factory;
+        if (current != null && current.isOpen()) {
+            return current;
+        }
+        synchronized (FACTORY_LOCK) {
+            if (factory != null && factory.isOpen()) {
+                return factory;
             }
-            Map<String, Object> overrides = buildConnectionOverrides();
-            if (overrides.isEmpty()) {
-                factory = Persistence.createEntityManagerFactory(puName);
-            } else {
-                factory = Persistence.createEntityManagerFactory(puName, overrides);
+            try {
+                String puName = resolveConfig("JPA_PU_NAME");
+                if (puName == null) {
+                    puName = DEFAULT_PERSISTENCE_UNIT_NAME;
+                }
+                Map<String, Object> overrides = buildConnectionOverrides();
+                EntityManagerFactory created = overrides.isEmpty()
+                        ? Persistence.createEntityManagerFactory(puName)
+                        : Persistence.createEntityManagerFactory(puName, overrides);
+                factory = created;
+                return created;
+            } catch (Throwable ex) {
+                LOGGER.log(Level.SEVERE, "Khởi tạo EntityManagerFactory thất bại (sẽ tự thử lại ở request tiếp theo).", ex);
+                throw new IllegalStateException("Không thể kết nối cơ sở dữ liệu. Vui lòng thử lại sau.", ex);
             }
-        } catch (Throwable ex) {
-            LOGGER.log(Level.SEVERE, "Khởi tạo EntityManagerFactory thất bại.", ex);
-            throw new ExceptionInInitializerError(ex);
         }
     }
 
@@ -68,18 +78,18 @@ public class JpaUtils {
      * @return EntityManager đối tượng dùng để thực hiện các thao tác CRUD.
      */
     public static EntityManager getEntityManager() {
-        if (factory == null || !factory.isOpen()) {
-            throw new IllegalStateException("EntityManagerFactory chưa sẵn sàng hoặc đã đóng.");
-        }
-        return factory.createEntityManager();
+        return getOrInitFactory().createEntityManager();
     }
 
     /**
      * Giải phóng tài nguyên của EntityManagerFactory khi đóng ứng dụng.
      */
     public static void shutdown() {
-        if (factory != null && factory.isOpen()) {
-            factory.close();
+        synchronized (FACTORY_LOCK) {
+            if (factory != null && factory.isOpen()) {
+                factory.close();
+            }
+            factory = null;
         }
     }
 }

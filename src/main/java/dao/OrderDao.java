@@ -423,6 +423,48 @@ public class OrderDao {
         }
     }
 
+    public enum DeleteOrderResult {
+        DELETED,
+        NOT_FOUND,
+        PAID_NOT_DELETABLE
+    }
+
+    /**
+     * Xóa hóa đơn an toàn trong Transaction kèm khóa dòng PESSIMISTIC_WRITE.
+     * Chặn xóa hóa đơn đã thanh toán (DaThanhToan hoặc DaThanhToanOnline).
+     */
+    public DeleteOrderResult deleteIfDeletable(int id) {
+        if (id <= 0) {
+            return DeleteOrderResult.NOT_FOUND;
+        }
+        EntityManager em = JpaUtils.getEntityManager();
+        EntityTransaction tx = em.getTransaction();
+        try {
+            tx.begin();
+            Order order = em.find(Order.class, id, LockModeType.PESSIMISTIC_WRITE);
+            if (order == null) {
+                tx.rollback();
+                return DeleteOrderResult.NOT_FOUND;
+            }
+            if ("DaThanhToan".equals(order.getTrangThai())
+                    || "DaThanhToanOnline".equals(order.getTrangThaiThanhToan())) {
+                tx.rollback();
+                return DeleteOrderResult.PAID_NOT_DELETABLE;
+            }
+            em.remove(order);
+            tx.commit();
+            return DeleteOrderResult.DELETED;
+        } catch (Exception e) {
+            if (tx != null && tx.isActive()) {
+                tx.rollback();
+            }
+            LOGGER.log(Level.SEVERE, "Lỗi khi xóa đơn hàng id=" + id, e);
+            throw new RuntimeException("Lỗi khi xóa đơn hàng.", e);
+        } finally {
+            em.close();
+        }
+    }
+
     /**
      * DTO lưu trữ chỉ số thống kê KPI.
      */

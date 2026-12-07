@@ -211,9 +211,18 @@
                                     <button type="button" class="btn btn-sm btn-outline-warning" title="Sửa thông tin hóa đơn" onclick="showEditInvoiceModal(${order.maHoaDon})">
                                         <i class="bi bi-pencil-square"></i>
                                     </button>
-                                    <button type="button" class="btn btn-sm btn-outline-danger" title="Xóa hóa đơn" onclick="confirmDeleteInvoice(${order.maHoaDon})">
-                                        <i class="bi bi-trash-fill"></i>
-                                    </button>
+                                    <c:choose>
+                                        <c:when test="${order.trangThai == 'DaThanhToan' || order.trangThaiThanhToan == 'DaThanhToanOnline'}">
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" title="Không thể xóa hóa đơn đã thanh toán" disabled>
+                                                <i class="bi bi-trash-fill"></i>
+                                            </button>
+                                        </c:when>
+                                        <c:otherwise>
+                                            <button type="button" class="btn btn-sm btn-outline-danger" title="Xóa hóa đơn" onclick="confirmDeleteInvoice(${order.maHoaDon})">
+                                                <i class="bi bi-trash-fill"></i>
+                                            </button>
+                                        </c:otherwise>
+                                    </c:choose>
                                 </div>
 
                                 <div id="invoice-data-${order.maHoaDon}" class="d-none"
@@ -345,6 +354,7 @@
             <form action="${pageContext.request.contextPath}/admin/invoices" method="post">
                 <input type="hidden" name="action" value="insert">
                 <input type="hidden" name="date" value="${selectedDate}">
+                <input type="hidden" name="csrfToken" value="${invoiceCsrfToken}">
 
                 <div class="modal-body p-4">
                     <div class="row g-3 mb-3">
@@ -441,6 +451,7 @@
                 <input type="hidden" name="action" value="update">
                 <input type="hidden" name="id" id="editModalOrderId">
                 <input type="hidden" name="date" value="${selectedDate}">
+                <input type="hidden" name="csrfToken" value="${invoiceCsrfToken}">
 
                 <div class="modal-body p-4">
                     <div class="mb-3">
@@ -513,7 +524,13 @@
             </div>
             <div class="modal-footer border-0 p-3 pt-0 d-flex gap-2">
                 <button type="button" class="btn btn-light border flex-grow-1 py-2" data-bs-dismiss="modal" style="border-radius: 8px;">Hủy</button>
-                <a id="confirmDeleteLink" href="#" class="btn btn-danger flex-grow-1 py-2 fw-bold" style="border-radius: 8px;">Xóa Ngay</a>
+                <form id="deleteInvoiceForm" action="${pageContext.request.contextPath}/admin/invoices" method="post" class="flex-grow-1 d-flex">
+                    <input type="hidden" name="action" value="delete">
+                    <input type="hidden" name="id" id="deleteModalOrderInputId" value="">
+                    <input type="hidden" name="date" value="${selectedDate}">
+                    <input type="hidden" name="csrfToken" value="${invoiceCsrfToken}">
+                    <button type="submit" id="confirmDeleteSubmitBtn" class="btn btn-danger flex-grow-1 py-2 fw-bold" style="border-radius: 8px;">Xóa Ngay</button>
+                </form>
             </div>
         </div>
     </div>
@@ -565,7 +582,12 @@
     // 3. Hiển thị Modal Xác Nhận Xóa
     function confirmDeleteInvoice(orderId) {
         document.getElementById("deleteModalOrderId").innerText = '#' + orderId;
-        document.getElementById("confirmDeleteLink").href = "${pageContext.request.contextPath}/admin/invoices?action=delete&id=" + orderId + "&date=${selectedDate}";
+        document.getElementById("deleteModalOrderInputId").value = orderId;
+        const submitBtn = document.getElementById("confirmDeleteSubmitBtn");
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerText = 'Xóa Ngay';
+        }
         
         const modalEl = document.getElementById('deleteInvoiceModal');
         const modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
@@ -612,6 +634,16 @@
                 const container = document.getElementById("drinkRowsContainer");
                 if (container.children.length === 0) {
                     addDrinkRow();
+                }
+            });
+        }
+        const deleteForm = document.getElementById('deleteInvoiceForm');
+        if (deleteForm) {
+            deleteForm.addEventListener('submit', function () {
+                const submitBtn = document.getElementById('confirmDeleteSubmitBtn');
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Đang xóa...';
                 }
             });
         }

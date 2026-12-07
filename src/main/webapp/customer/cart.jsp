@@ -862,6 +862,11 @@
 
                         // 1. Tải giỏ hàng từ sessionStorage (trang Giỏ hàng riêng)
                         document.addEventListener("DOMContentLoaded", function () {
+                            document.addEventListener("hide.bs.modal", function (e) {
+                                if (document.activeElement instanceof HTMLElement && e.target && e.target.contains(document.activeElement)) {
+                                    document.activeElement.blur();
+                                }
+                            });
                             const tableSelect = document.getElementById("tableId");
                             let currentTableId = tableSelect ? tableSelect.value : "";
 
@@ -1375,7 +1380,7 @@
 
                             const removeModalEl = document.getElementById('confirmRemoveItemModal');
                             if (removeModalEl) {
-                                const removeModal = new bootstrap.Modal(removeModalEl);
+                                const removeModal = bootstrap.Modal.getOrCreateInstance(removeModalEl);
                                 const confirmBtn = document.getElementById("btnConfirmRemoveItem");
                                 if (confirmBtn) {
                                     confirmBtn.onclick = function () {
@@ -1391,6 +1396,9 @@
                                             saveCart();
                                             updateCartUI();
                                             itemToRemoveObj = null;
+                                        }
+                                        if (document.activeElement instanceof HTMLElement) {
+                                            document.activeElement.blur();
                                         }
                                         removeModal.hide();
                                     };
@@ -1457,11 +1465,11 @@
                                 html += '  </div>';
                                 html += '  <div class="d-flex align-items-center gap-2">';
                                 html += '    <label class="small text-muted mb-0 me-1">Số lượng xóa:</label>';
-                                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" onclick="changeClearCartItemRemoveQty(\'' + safeKey + '\', -1)">';
+                                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" aria-label="Giảm số lượng xóa" onclick="changeClearCartItemRemoveQty(\'' + safeKey + '\', -1)">';
                                 html += '      <i class="bi bi-dash"></i>';
                                 html += '    </button>';
-                                html += '    <input type="number" class="form-control text-center fw-bold px-1 clear-cart-qty-input" id="clearQtyInput_' + safeKey + '" data-cart-key="' + safeKey + '" data-price="' + item.price + '" data-max="' + item.quantity + '" value="' + item.quantity + '" min="0" max="' + item.quantity + '" style="width: 60px; height: 32px;" oninput="updateClearCartModalTotal()">';
-                                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" onclick="changeClearCartItemRemoveQty(\'' + safeKey + '\', 1)">';
+                                html += '    <input type="number" class="form-control text-center fw-bold px-1 clear-cart-qty-input" id="clearQtyInput_' + safeKey + '" data-cart-key="' + safeKey + '" data-price="' + item.price + '" data-max="' + item.quantity + '" value="' + item.quantity + '" min="0" max="' + item.quantity + '" style="width: 60px; height: 32px;" aria-label="Số lượng cần xóa" oninput="updateClearCartModalTotal()">';
+                                html += '    <button type="button" class="btn btn-sm btn-outline-secondary rounded-circle p-0" style="width:28px; height:28px; line-height:1;" aria-label="Tăng số lượng xóa" onclick="changeClearCartItemRemoveQty(\'' + safeKey + '\', 1)">';
                                 html += '      <i class="bi bi-plus"></i>';
                                 html += '    </button>';
                                 html += '  </div>';
@@ -1473,7 +1481,7 @@
 
                             const clearModalEl = document.getElementById('confirmClearCartModal');
                             if (clearModalEl) {
-                                const clearModal = new bootstrap.Modal(clearModalEl);
+                                const clearModal = bootstrap.Modal.getOrCreateInstance(clearModalEl);
                                 const confirmBtn = document.getElementById("btnConfirmClearCart");
                                 if (confirmBtn) {
                                     confirmBtn.onclick = function () {
@@ -1489,6 +1497,9 @@
                                         cart = cart.filter(c => c.quantity > 0);
                                         saveCart();
                                         updateCartUI();
+                                        if (document.activeElement instanceof HTMLElement) {
+                                            document.activeElement.blur();
+                                        }
                                         clearModal.hide();
                                     };
                                 }
@@ -2562,6 +2573,34 @@
                             </div>
                         </div>
                     </div>
+
+    <!-- Modal Tùy Chỉnh Số Lượng Xóa Cho Tất Cả Món -->
+    <div class="modal fade" id="confirmClearCartModal" tabindex="-1" aria-labelledby="confirmClearCartModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content shadow-lg" style="border-radius: 16px; overflow: hidden; border: 1px solid var(--border-color);">
+                <div class="modal-header border-0 py-3" style="background-color: var(--warm-sand); border-bottom: 1px solid var(--warm-sand-border) !important;">
+                    <h5 class="modal-title fw-bold text-danger d-flex align-items-center" id="confirmClearCartModalLabel">
+                        <i class="bi bi-trash3-fill text-danger fs-4 me-2"></i>
+                        Số lượng xóa của tất cả món đã chọn
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body p-4 bg-white">
+                    <p class="text-muted small mb-3">Tùy chỉnh số lượng cần giảm/xóa cho từng món nước bạn đã thêm vào giỏ hàng:</p>
+
+                    <!-- Danh sách các món trong giỏ hàng -->
+                    <div id="clearCartModalItemsList" class="mb-3 overflow-y-auto pe-1" style="max-height: 320px;">
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center p-3 rounded-3 sand-summary-box">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3 bg-white" onclick="setAllClearCartQtyToMax()">
+                            <i class="bi bi-trash3 me-1"></i>Chọn xóa toàn bộ giỏ hàng
+                        </button>
+                        <div>
+                            <span class="text-muted small me-2">Tổng tiền giảm:</span>
+                            <span class="fw-bold text-danger fs-5" id="clearCartModalTotalReducePrice">0đ</span>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer border-0 p-3 justify-content-center" style="background-color: var(--bg-color);">
                     <button type="button" class="btn btn-outline-secondary fw-semibold px-4 py-2 rounded-pill bg-white" data-bs-dismiss="modal">
@@ -2619,27 +2658,12 @@
                         </div>
                         <div class="small text-muted">Giữ nguyên <strong>Số tiền</strong> &amp; <strong>Nội dung CK</strong> để hệ thống tự duyệt đơn</div>
                     </div>
-                    <!-- Modal Thanh Toán Online (Bắt buộc hoàn tất trước khi gửi đơn) -->
-                    <div class="modal fade" id="onlinePaymentModal" tabindex="-1" aria-hidden="true"
-                        data-bs-backdrop="static">
-                        <div class="modal-dialog modal-dialog-centered">
-                            <div class="modal-content shadow-lg"
-                                style="border-radius: 18px; overflow: hidden; border: 1px solid var(--border-color);">
-                                <div class="modal-header border-0 py-3" style="background-color: var(--primary-color);">
-                                    <h5 class="modal-title fw-bold text-white d-flex align-items-center">
-                                        <i class="bi bi-qr-code-scan fs-4 me-2" style="color: var(--accent-color);"></i>
-                                        Thanh Toán Online Trước Khi Gửi Đơn
-                                    </h5>
-                                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"
-                                        aria-label="Đóng"></button>
-                                </div>
-                                <div class="modal-body p-4 bg-white">
-                                    <div class="alert alert-warning border-0 py-2 px-3 small mb-3 rounded-3"
-                                        style="background-color: var(--warm-sand); color: var(--card-text);">
-                                        <i class="bi bi-shield-lock-fill me-1" style="color: var(--accent-color);"></i>
-                                        Với hình thức <strong>Thanh toán Online</strong>, đơn hàng chỉ được chuyển vào
-                                        bếp sau khi bạn hoàn tất thanh toán bên dưới.
-                                    </div>
+
+                    <div class="alert alert-warning border-0 py-2 px-3 small mb-3 rounded-3"
+                         style="background-color: var(--warm-sand); color: var(--card-text);">
+                        <i class="bi bi-shield-lock-fill me-1" style="color: var(--accent-color);"></i>
+                        Với hình thức <strong>Thanh toán Online</strong>, đơn hàng chỉ được chuyển vào bếp sau khi hệ thống xác nhận đã nhận đủ tiền bên dưới.
+                    </div>
 
                     <div class="p-3 rounded-3 sand-summary-box mb-3 small">
                         <div class="d-flex justify-content-between align-items-center mb-2">
@@ -2687,5 +2711,5 @@
             </div>
         </div>
     </div>
-
-                </html>
+</body>
+</html>

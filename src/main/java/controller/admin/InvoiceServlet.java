@@ -20,6 +20,9 @@ import jakarta.servlet.http.HttpSession;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -28,8 +31,10 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -45,6 +50,11 @@ public class InvoiceServlet extends HttpServlet {
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter FULL_DATETIME_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
     private static final int MAX_PAGE_LIMIT = 100;
+    private static final Set<String> ALLOWED_STATUSES = Set.of(
+            "ChoThanhToan", "DangCheBien", "DaGiao", "DaThanhToan", "DaHuy");
+    private static final Set<String> ALLOWED_TYPES = Set.of("TaiCho", "MangVe");
+    private static final String CSRF_SESSION_KEY = "invoiceCsrfToken";
+    private static final SecureRandom CSRF_RANDOM = new SecureRandom();
 
     private OrderDao orderDao;
     private TableDao tableDao;
@@ -78,7 +88,8 @@ public class InvoiceServlet extends HttpServlet {
             throws ServletException, IOException {
         String action = request.getParameter("action");
         if ("delete".equals(action)) {
-            deleteInvoice(request, response);
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED,
+                    "Thao tác xóa hóa đơn chỉ hỗ trợ phương thức POST.");
             return;
         } else if ("load-more".equals(action)) {
             loadMoreInvoices(request, response);
@@ -94,13 +105,74 @@ public class InvoiceServlet extends HttpServlet {
         request.setCharacterEncoding("UTF-8");
         String action = request.getParameter("action");
 
+        if ("insert".equals(action) || "update".equals(action) || "delete".equals(action)) {
+            if (!isValidCsrfToken(request.getSession(false), request.getParameter("csrfToken"))) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN,
+                        "Yêu cầu không hợp lệ hoặc phiên làm việc đã hết hạn.");
+                return;
+            }
+        }
+
         if ("insert".equals(action)) {
             insertInvoice(request, response);
         } else if ("update".equals(action)) {
             updateInvoice(request, response);
+        } else if ("delete".equals(action)) {
+            deleteInvoice(request, response);
         } else {
             response.sendRedirect(request.getContextPath() + "/admin/invoices");
         }
+    }
+
+    public static boolean isValidStatus(String status) {
+        return status != null && ALLOWED_STATUSES.contains(status.trim());
+    }
+
+    public static boolean isValidOrderType(String orderType) {
+        return orderType != null && ALLOWED_TYPES.contains(orderType.trim());
+    }
+
+    public static Double parseValidTotalAmount(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            double val = Double.parseDouble(raw.trim());
+            if (!Double.isFinite(val) || val < 0) {
+                return null;
+            }
+            return val;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    public static String getOrCreateCsrfToken(HttpSession session) {
+        if (session == null) {
+            return null;
+        }
+        Object existing = session.getAttribute(CSRF_SESSION_KEY);
+        if (existing instanceof String && !((String) existing).isEmpty()) {
+            return (String) existing;
+        }
+        byte[] bytes = new byte[32];
+        CSRF_RANDOM.nextBytes(bytes);
+        String token = HexFormat.of().formatHex(bytes);
+        session.setAttribute(CSRF_SESSION_KEY, token);
+        return token;
+    }
+
+    public static boolean isValidCsrfToken(HttpSession session, String submittedToken) {
+        if (session == null || submittedToken == null || submittedToken.isEmpty()) {
+            return false;
+        }
+        Object expected = session.getAttribute(CSRF_SESSION_KEY);
+        if (!(expected instanceof String) || ((String) expected).isEmpty()) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                ((String) expected).getBytes(StandardCharsets.UTF_8),
+                submittedToken.getBytes(StandardCharsets.UTF_8));
     }
 
     // Hiển thị danh sách hóa đơn theo ngày & trạng thái
@@ -129,6 +201,7 @@ public class InvoiceServlet extends HttpServlet {
         request.setAttribute("tables", tables);
         request.setAttribute("drinks", drinks);
         request.setAttribute("users", users);
+        request.setAttribute("invoiceCsrfToken", getOrCreateCsrfToken(request.getSession(true)));
 
         request.getRequestDispatcher("/admin/invoices.jsp").forward(request, response);
     }
@@ -302,6 +375,55 @@ public class InvoiceServlet extends HttpServlet {
             String trangThai = request.getParameter("trangThai");
             String ghiChu = request.getParameter("ghiChu");
 
+            String resolvedType = (loaiHoaDon == null || loaiHoaDon.trim().isEmpty()) ? "TaiCho" : loaiHoaDon.trim();
+            if (!isValidOrderType(resolvedType)) {
+                session.setAttribute("adminError", "Loại hóa đơn không hợp lệ.");
+                response.sendRedirect(buildRedirectUrl(request));
+                return;
+            }
+
+            String resolvedStatus = (trangThai == null || trangThai.trim().isEmpty()) ? "ChoThanhToan" : trangThai.trim();
+            if (!isValidStatus(resolvedStatus)) {
+                session.setAttribute("adminError", "Trạng thái hóa đơn không hợp lệ.");
+                response.sendRedirect(buildRedirectUrl(request));
+                return;
+            }
+
+            Order order = new Order();
+            order.setNgayTao(new Date());
+            order.setLoaiHoaDon(resolvedType);
+            order.setTrangThai(resolvedStatus);
+            order.setGhiChu(ghiChu);
+
+            String[] drinkIds = request.getParameterValues("drinkId");
+            String[] quantities = request.getParameterValues("quantity");
+            String[] notes = request.getParameterValues("itemNote");
+
+            double totalAmount = 0.0;
+            List<OrderDetail> details = new ArrayList<>();
+
+            if (drinkIds != null && quantities != null) {
+                for (int i = 0; i < drinkIds.length && i < quantities.length; i++) {
+                    Integer drinkId = parseIntSafe(drinkIds[i]);
+                    Integer qty = parseIntSafe(quantities[i]);
+                    if (drinkId == null || qty == null || qty <= 0) continue;
+
+                    Drink drink = drinkDao.findById(drinkId);
+                    if (drink == null || "NgungBan".equalsIgnoreCase(drink.getTrangThai())) continue;
+
+                    double price = drink.getGiaCoBan();
+                    String itemNote = (notes != null && i < notes.length) ? notes[i] : null;
+                    details.add(new OrderDetail(qty, price, itemNote, order, drink));
+                    totalAmount += (price * qty);
+                }
+            }
+
+            if (details.isEmpty() || !Double.isFinite(totalAmount) || totalAmount <= 0) {
+                session.setAttribute("adminError", "Hóa đơn phải có ít nhất 1 món đang bán với số lượng lớn hơn 0.");
+                response.sendRedirect(buildRedirectUrl(request));
+                return;
+            }
+
             Customer customer = null;
             if (customerPhone != null && !customerPhone.trim().isEmpty()) {
                 String phone = customerPhone.trim();
@@ -330,43 +452,17 @@ public class InvoiceServlet extends HttpServlet {
             }
 
             User currentUser = null;
-            String adminEmail = (String) session.getAttribute("adminUser");
-            if (adminEmail != null) {
-                currentUser = userDao.findByEmail(adminEmail);
+            String adminEmail = (String) session.getAttribute("adminEmail");
+            if (adminEmail == null || adminEmail.trim().isEmpty()) {
+                adminEmail = (String) session.getAttribute("adminUser");
+            }
+            if (adminEmail != null && !adminEmail.trim().isEmpty()) {
+                currentUser = userDao.findByEmail(adminEmail.trim());
             }
 
-            Order order = new Order();
-            order.setNgayTao(new Date());
-            order.setLoaiHoaDon(loaiHoaDon != null ? loaiHoaDon : "TaiCho");
-            order.setTrangThai(trangThai != null ? trangThai : "ChoThanhToan");
-            order.setGhiChu(ghiChu);
             order.setCustomer(customer);
             order.setTable(table);
             order.setUser(currentUser);
-
-            String[] drinkIds = request.getParameterValues("drinkId");
-            String[] quantities = request.getParameterValues("quantity");
-            String[] notes = request.getParameterValues("itemNote");
-
-            double totalAmount = 0.0;
-            List<OrderDetail> details = new ArrayList<>();
-
-            if (drinkIds != null && quantities != null) {
-                for (int i = 0; i < drinkIds.length && i < quantities.length; i++) {
-                    Integer drinkId = parseIntSafe(drinkIds[i]);
-                    Integer qty = parseIntSafe(quantities[i]);
-                    if (drinkId == null || qty == null || qty <= 0) continue;
-
-                    Drink drink = drinkDao.findById(drinkId);
-                    if (drink != null) {
-                        double price = drink.getGiaCoBan();
-                        String itemNote = (notes != null && i < notes.length) ? notes[i] : null;
-                        details.add(new OrderDetail(qty, price, itemNote, order, drink));
-                        totalAmount += (price * qty);
-                    }
-                }
-            }
-
             order.setTongTien(totalAmount);
             order.setOrderDetails(details);
 
@@ -401,8 +497,24 @@ public class InvoiceServlet extends HttpServlet {
                 String ghiChu = request.getParameter("ghiChu");
                 String tongTienStr = request.getParameter("tongTien");
 
-                if (trangThai != null) order.setTrangThai(trangThai);
-                if (loaiHoaDon != null) order.setLoaiHoaDon(loaiHoaDon);
+                if (trangThai != null && !trangThai.trim().isEmpty()) {
+                    String trimmedStatus = trangThai.trim();
+                    if (!isValidStatus(trimmedStatus)) {
+                        session.setAttribute("adminError", "Trạng thái hóa đơn không hợp lệ.");
+                        response.sendRedirect(buildRedirectUrl(request));
+                        return;
+                    }
+                    order.setTrangThai(trimmedStatus);
+                }
+                if (loaiHoaDon != null && !loaiHoaDon.trim().isEmpty()) {
+                    String trimmedType = loaiHoaDon.trim();
+                    if (!isValidOrderType(trimmedType)) {
+                        session.setAttribute("adminError", "Loại hóa đơn không hợp lệ.");
+                        response.sendRedirect(buildRedirectUrl(request));
+                        return;
+                    }
+                    order.setLoaiHoaDon(trimmedType);
+                }
                 if (ghiChu != null) order.setGhiChu(ghiChu.trim());
 
                 Integer tableId = parseIntSafe(tableIdStr);
@@ -420,13 +532,13 @@ public class InvoiceServlet extends HttpServlet {
                 }
 
                 if (tongTienStr != null && !tongTienStr.trim().isEmpty()) {
-                    double tongTien = Double.parseDouble(tongTienStr.trim());
-                    if (tongTien < 0) {
-                        session.setAttribute("adminError", "Tổng tiền hóa đơn không được âm.");
+                    Double parsedTotal = parseValidTotalAmount(tongTienStr);
+                    if (parsedTotal == null) {
+                        session.setAttribute("adminError", "Tổng tiền hóa đơn phải là số hợp lệ và không âm.");
                         response.sendRedirect(buildRedirectUrl(request));
                         return;
                     }
-                    order.setTongTien(tongTien);
+                    order.setTongTien(parsedTotal);
                 }
 
                 orderDao.update(order);
@@ -434,8 +546,6 @@ public class InvoiceServlet extends HttpServlet {
             } else {
                 session.setAttribute("adminError", "Không tìm thấy hóa đơn #" + id + ".");
             }
-        } catch (NumberFormatException e) {
-            session.setAttribute("adminError", "Giá trị số nhập vào không hợp lệ.");
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Lỗi khi cập nhật hóa đơn id=" + id, e);
             session.setAttribute("adminError", "Không thể cập nhật hóa đơn. Vui lòng thử lại.");
@@ -456,8 +566,12 @@ public class InvoiceServlet extends HttpServlet {
         }
 
         try {
-            orderDao.delete(id);
-            session.setAttribute("adminSuccess", "Đã xóa hóa đơn #" + id + " khỏi hệ thống thành công!");
+            OrderDao.DeleteOrderResult result = orderDao.deleteIfDeletable(id);
+            switch (result) {
+                case DELETED -> session.setAttribute("adminSuccess", "Đã xóa hóa đơn #" + id + " khỏi hệ thống thành công!");
+                case PAID_NOT_DELETABLE -> session.setAttribute("adminError", "Không thể xóa hóa đơn #" + id + " vì hóa đơn đã được thanh toán.");
+                case NOT_FOUND -> session.setAttribute("adminError", "Không tìm thấy hóa đơn #" + id + ".");
+            }
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Không thể xóa hóa đơn id=" + id, e);
             session.setAttribute("adminError", "Không thể xóa hóa đơn này (có thể hóa đơn đang liên kết dữ liệu).");

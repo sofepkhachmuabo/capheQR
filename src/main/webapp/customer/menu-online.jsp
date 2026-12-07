@@ -393,7 +393,7 @@
                             <i class="bi bi-search"></i>
                         </span>
                         <input type="text" class="form-control bg-transparent border-0 ps-0 shadow-none"
-                               id="searchInput" placeholder="Tìm kiếm đồ uống yêu thích của bạn..." aria-describedby="search-addon"
+                               id="searchInput" placeholder="Tìm kiếm đồ uống yêu thích của bạn..." aria-label="Tìm kiếm đồ uống" aria-describedby="search-addon"
                                oninput="filterDrinks()">
                     </div>
                 </div>
@@ -431,7 +431,7 @@
 
         <!-- Mục Đồ Uống Theo Mùa & Sự Kiện (Admin tự chọn đưa lên) -->
         <c:if test="${(seasonalConfig == null || seasonalConfig.dangBat) && not empty seasonalDrinks}">
-            <section class="glass-panel p-3 p-md-4 mb-4" aria-label="Thực đơn theo mùa và sự kiện"
+            <section id="seasonalMenuSection" class="glass-panel p-3 p-md-4 mb-4" aria-label="Thực đơn theo mùa và sự kiện"
                      style="border: 1px solid rgba(181, 131, 90, 0.42); background: linear-gradient(135deg, rgba(255, 249, 240, 0.96) 0%, rgba(255, 255, 255, 0.98) 100%);">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <div>
@@ -547,9 +547,10 @@
 
         <!-- Lưới món ăn full-width (2 cột điện thoại, 3 cột tablet, 4 cột desktop) -->
         <div class="row g-2 g-sm-3" id="drinksGrid">
-            <c:forEach var="drink" items="${drinks}">
+            <c:forEach var="drink" items="${drinks}" varStatus="drinkLoop">
                 <c:set var="isBestSeller" value="${bestSellerIds != null && bestSellerIds.contains(drink.maSanPham)}" />
                 <div class="col-6 col-md-4 col-lg-3 drink-card-item"
+                     data-orig-index="${drinkLoop.index}"
                      data-id="${drink.maSanPham}"
                      data-name="<c:out value='${drink.tenSanPham}' escapeXml='true'/>"
                      data-price="${drink.giaCoBan}"
@@ -829,15 +830,25 @@
             });
 
             const grid = document.getElementById("drinksGrid");
+            const emptySearchEl = document.getElementById("emptySearchState");
+            const getOrigIdx = (el) => parseInt(el.getAttribute("data-orig-index") || "0", 10);
             if (sortVal === 'asc') {
-                drinkArr.sort((a, b) => parseFloat(a.getAttribute("data-price")) - parseFloat(b.getAttribute("data-price")));
-                drinkArr.forEach(item => grid.appendChild(item));
+                drinkArr.sort((a, b) => (parseFloat(a.getAttribute("data-price")) - parseFloat(b.getAttribute("data-price"))) || (getOrigIdx(a) - getOrigIdx(b)));
             } else if (sortVal === 'desc') {
-                drinkArr.sort((a, b) => parseFloat(b.getAttribute("data-price")) - parseFloat(a.getAttribute("data-price")));
-                drinkArr.forEach(item => grid.appendChild(item));
+                drinkArr.sort((a, b) => (parseFloat(b.getAttribute("data-price")) - parseFloat(a.getAttribute("data-price"))) || (getOrigIdx(a) - getOrigIdx(b)));
+            } else {
+                drinkArr.sort((a, b) => getOrigIdx(a) - getOrigIdx(b));
+            }
+            if (grid) {
+                drinkArr.forEach(item => {
+                    if (emptySearchEl && emptySearchEl.parentNode === grid) {
+                        grid.insertBefore(item, emptySearchEl);
+                    } else {
+                        grid.appendChild(item);
+                    }
+                });
             }
 
-            const emptySearchEl = document.getElementById("emptySearchState");
             if (emptySearchEl) {
                 emptySearchEl.style.display = (items.length > 0 && visibleCount === 0) ? "block" : "none";
             }
@@ -846,6 +857,12 @@
             if (txt) {
                 txt.innerText = "Đang hiển thị: " + visibleCount + " món";
             }
+
+            const isFiltering = (searchVal !== '' || activeCategory !== 'all' || sortVal !== '');
+            const bestSellerSec = document.getElementById("bestSellerSection");
+            const seasonalSec = document.getElementById("seasonalMenuSection");
+            if (bestSellerSec) bestSellerSec.style.display = isFiltering ? "none" : "";
+            if (seasonalSec) seasonalSec.style.display = isFiltering ? "none" : "";
         }
 
         function resetDrinkFilters() {

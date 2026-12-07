@@ -163,6 +163,9 @@
                 this.state.onConfirm(payload);
             }
             var modalEl = document.getElementById('drinkSizeModal');
+            if (modalEl && document.activeElement && modalEl.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+                document.activeElement.blur();
+            }
             if (modalEl && window.bootstrap && window.bootstrap.Modal) {
                 var instance = window.bootstrap.Modal.getInstance(modalEl);
                 if (instance) instance.hide();
