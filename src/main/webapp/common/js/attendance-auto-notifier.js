@@ -5,6 +5,7 @@
 (function() {
     let lastHash = '';
     let isInitialFetch = true;
+    let isPollingInFlight = false;
     let pollInterval = 1500; // 1.5s/lần
     let contextPath = window.location.pathname.substring(0, window.location.pathname.indexOf('/', 1)) || '';
 
@@ -91,10 +92,18 @@
 
     // Hàm polling ngầm
     function pollAttendance() {
+        if (isPollingInFlight || document.hidden) return;
+        isPollingInFlight = true;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         const url = contextPath + '/notify/attendance/poll?t=' + Date.now();
 
-        fetch(url)
-            .then(res => res.json())
+        fetch(url, { cache: 'no-store', signal: controller.signal })
+            .then(res => {
+                if (!res.ok) return null;
+                return res.json();
+            })
             .then(data => {
                 if (!data || !data.hash) return;
 
@@ -113,18 +122,28 @@
                     }, 200);
                 }
             })
-            .catch(err => {
+            .catch(() => {
                 // Ignore network error silently
+            })
+            .finally(() => {
+                clearTimeout(timeoutId);
+                isPollingInFlight = false;
             });
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function() {
-            pollAttendance();
-            setInterval(pollAttendance, pollInterval);
-        });
-    } else {
+    function startPolling() {
         pollAttendance();
         setInterval(pollAttendance, pollInterval);
+        document.addEventListener('visibilitychange', function() {
+            if (!document.hidden && !isPollingInFlight) {
+                pollAttendance();
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startPolling);
+    } else {
+        startPolling();
     }
 })();

@@ -3,9 +3,11 @@ package controller.customer;
 import dao.CategoryDao;
 import dao.DrinkDao;
 import dao.SeasonalConfigDao;
+import dao.TableDao;
 import entity.Category;
 import entity.Drink;
 import entity.SeasonalConfig;
+import entity.Table;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.Cookie;
@@ -13,13 +15,18 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import utils.MenuCache;
 import utils.OnlineVisitTracker;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -35,34 +42,81 @@ public class MenuServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     private static final Logger LOGGER = Logger.getLogger(MenuServlet.class.getName());
 
-    private DrinkDao drinkDao;
-    private CategoryDao categoryDao;
-    private SeasonalConfigDao seasonalConfigDao;
+    private transient DrinkDao drinkDao;
+    private transient CategoryDao categoryDao;
+    private transient SeasonalConfigDao seasonalConfigDao;
+    private transient TableDao tableDao;
 
     @Override
     public void init() throws ServletException {
         drinkDao = new DrinkDao();
         categoryDao = new CategoryDao();
         seasonalConfigDao = new SeasonalConfigDao();
+        tableDao = new TableDao();
     }
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
 
-        List<Drink> drinks = drinkDao.findActive();
-        List<Category> categories = categoryDao.findAll();
-        SeasonalConfig seasonalConfig = seasonalConfigDao.getActiveConfig();
-        List<Drink> seasonalDrinks = (seasonalConfig != null && seasonalConfig.isDangBat())
-                ? drinkDao.findSeasonalActive()
-                : Collections.emptyList();
-        List<Drink> bestSellerDrinks = drinkDao.findBestSellersActive(4);
-        Set<Integer> bestSellerIds = new LinkedHashSet<>();
-        for (Drink bs : bestSellerDrinks) {
-            bestSellerIds.add(bs.getMaSanPham());
+        String contextPath = MenuCache.normalizeContextPath(request.getContextPath());
+
+        List<Drink> drinks = MenuCache.getDrinks(contextPath);
+        if (drinks == null) {
+            drinks = drinkDao.findActiveForMenu(contextPath);
+            MenuCache.putDrinks(contextPath, drinks);
         }
 
-        dao.TableDao tableDao = new dao.TableDao();
+        List<Category> categories = MenuCache.getCategories();
+        if (categories == null) {
+            categories = categoryDao.findAll();
+            MenuCache.putCategories(categories);
+        }
+
+        SeasonalConfig seasonalConfig = MenuCache.getSeasonalConfig();
+        if (seasonalConfig == null) {
+            seasonalConfig = seasonalConfigDao.getActiveConfig();
+            MenuCache.putSeasonalConfig(seasonalConfig);
+        }
+
+        List<Drink> seasonalDrinks;
+        if (seasonalConfig != null && seasonalConfig.isDangBat()) {
+            List<Drink> filteredSeasonal = new ArrayList<>();
+            for (Drink d : drinks) {
+                if (d.isNoiBatTheoMua()) {
+                    filteredSeasonal.add(d);
+                }
+            }
+            filteredSeasonal.sort(
+                    Comparator.comparingInt(Drink::getThuTuTheoMua)
+                              .thenComparingInt(Drink::getMaSanPham)
+            );
+            seasonalDrinks = filteredSeasonal;
+        } else {
+            seasonalDrinks = Collections.emptyList();
+        }
+
+        final int bestSellerLimit = 4;
+        List<Integer> cachedBestSellerIds = MenuCache.getBestSellerIds(bestSellerLimit);
+        if (cachedBestSellerIds == null) {
+            cachedBestSellerIds = drinkDao.findBestSellerIdsActive(bestSellerLimit);
+            MenuCache.putBestSellerIds(bestSellerLimit, cachedBestSellerIds);
+        }
+
+        Map<Integer, Drink> drinksById = new HashMap<>(drinks.size() * 2 + 1);
+        for (Drink d : drinks) {
+            drinksById.put(d.getMaSanPham(), d);
+        }
+        List<Drink> bestSellerDrinks = new ArrayList<>(cachedBestSellerIds.size());
+        Set<Integer> bestSellerIds = new LinkedHashSet<>();
+        for (Integer bsId : cachedBestSellerIds) {
+            Drink match = drinksById.get(bsId);
+            if (match != null) {
+                bestSellerDrinks.add(match);
+                bestSellerIds.add(match.getMaSanPham());
+            }
+        }
+
         HttpSession session = request.getSession(true);
 
         boolean forceOnlineRoute = "/menu-online".equals(request.getServletPath());
@@ -73,18 +127,15 @@ public class MenuServlet extends HttpServlet {
             if (!isNotBlank(tableParam)) tableParam = request.getParameter("qr");
         }
 
-        entity.Table matchedTable = null;
+        List<Table> tables = null;
+        Table matchedTable = null;
         if (isNotBlank(tableParam)) {
-            tableParam = tableParam.trim();
-            try {
-                int tableId = Integer.parseInt(tableParam);
-                matchedTable = tableDao.findById(tableId);
-            } catch (NumberFormatException e) {
-                matchedTable = tableDao.findByQR(tableParam);
-                if (matchedTable == null) {
-                    matchedTable = tableDao.findByTenBan(tableParam);
-                }
+            tables = MenuCache.getTables();
+            if (tables == null) {
+                tables = tableDao.findAll();
+                MenuCache.putTables(tables);
             }
+            matchedTable = resolveTableInRam(tables, tableParam.trim());
         }
 
         Cookie[] allCookies = request.getCookies();
@@ -108,7 +159,6 @@ public class MenuServlet extends HttpServlet {
         request.setAttribute("bestSellerIds", bestSellerIds);
 
         if (matchedTable != null) {
-            List<entity.Table> tables = tableDao.findAll();
             request.setAttribute("tables", tables);
             request.setAttribute("scannedTable", matchedTable);
             request.setAttribute("menuMode", "qr");
@@ -153,5 +203,32 @@ public class MenuServlet extends HttpServlet {
 
     private static boolean isNotBlank(String value) {
         return value != null && !value.trim().isEmpty();
+    }
+
+    private static Table resolveTableInRam(List<Table> tables, String trimmedParam) {
+        if (tables == null || tables.isEmpty() || trimmedParam.isEmpty()) {
+            return null;
+        }
+        try {
+            int tableId = Integer.parseInt(trimmedParam);
+            for (Table t : tables) {
+                if (t.getMaBan() == tableId) {
+                    return t;
+                }
+            }
+            return null;
+        } catch (NumberFormatException ignored) {
+            for (Table t : tables) {
+                if (t.getMaCodeQR() != null && t.getMaCodeQR().trim().equalsIgnoreCase(trimmedParam)) {
+                    return t;
+                }
+            }
+            for (Table t : tables) {
+                if (t.getTenBan() != null && t.getTenBan().trim().equalsIgnoreCase(trimmedParam)) {
+                    return t;
+                }
+            }
+            return null;
+        }
     }
 }

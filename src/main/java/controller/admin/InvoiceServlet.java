@@ -17,6 +17,7 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import utils.JpaUtils;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -30,6 +31,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
@@ -49,6 +51,7 @@ public class InvoiceServlet extends HttpServlet {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter FULL_DATETIME_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    public static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_LIMIT = 100;
     private static final Set<String> ALLOWED_STATUSES = Set.of(
             "ChoThanhToan", "DangCheBien", "DaGiao", "DaThanhToan", "DaHuy");
@@ -90,6 +93,9 @@ public class InvoiceServlet extends HttpServlet {
         if ("delete".equals(action)) {
             response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED,
                     "Thao tác xóa hóa đơn chỉ hỗ trợ phương thức POST.");
+            return;
+        } else if ("detail".equals(action)) {
+            getInvoiceDetailJson(request, response);
             return;
         } else if ("load-more".equals(action)) {
             loadMoreInvoices(request, response);
@@ -181,38 +187,152 @@ public class InvoiceServlet extends HttpServlet {
         DateRange range = parseDateRange(request.getParameter("date"));
         String statusParam = normalizeStatusParam(request.getParameter("status"));
 
-        OrderDao.OrderStats stats = orderDao.getOrderStats(range.startDate, range.endDate, statusParam);
-        List<Order> orders = orderDao.findByDateRange(range.startDate, range.endDate, statusParam);
-
-        List<Table> tables = tableDao.findAll();
-        List<Drink> drinks = drinkDao.findAll();
-        List<User> users = userDao.findAll();
-
-        request.setAttribute("orders", orders);
         request.setAttribute("selectedDate", range.dateStr);
         request.setAttribute("selectedStatus", statusParam);
-
-        request.setAttribute("totalOrdersCount", stats.totalCount);
-        request.setAttribute("totalRevenue", stats.totalRevenue);
-        request.setAttribute("completedCount", stats.completedCount);
-        request.setAttribute("pendingCount", stats.pendingCount);
-        request.setAttribute("cancelledCount", stats.cancelledCount);
-
-        request.setAttribute("tables", tables);
-        request.setAttribute("drinks", drinks);
-        request.setAttribute("users", users);
+        request.setAttribute("initialPageSize", DEFAULT_PAGE_SIZE);
         request.setAttribute("invoiceCsrfToken", getOrCreateCsrfToken(request.getSession(true)));
+
+        try {
+            OrderDao.OrderStats stats = orderDao.getOrderStats(range.startDate, range.endDate, statusParam);
+            List<Order> orders = orderDao.findSummariesByDateRange(
+                    range.startDate, range.endDate, statusParam, 0, DEFAULT_PAGE_SIZE);
+            List<Table> tables = tableDao.findAll();
+            List<Object[]> drinkOptions = drinkDao.findActiveDrinkOptions();
+
+            request.setAttribute("orders", orders);
+            request.setAttribute("totalOrdersCount", stats.totalCount);
+            request.setAttribute("totalRevenue", stats.totalRevenue);
+            request.setAttribute("completedCount", stats.completedCount);
+            request.setAttribute("pendingCount", stats.pendingCount);
+            request.setAttribute("cancelledCount", stats.cancelledCount);
+
+            request.setAttribute("tables", tables);
+            request.setAttribute("drinkOptions", drinkOptions);
+            request.setAttribute("hasMoreOrders", orders.size() < stats.totalCount);
+        } catch (Exception e) {
+            JpaUtils.resetFactoryOnNetworkFailure(e);
+            LOGGER.log(Level.SEVERE, "Lỗi tải danh sách hóa đơn", e);
+            request.setAttribute("dbLoadError",
+                    "Hệ thống đang kết nối lại cơ sở dữ liệu, vui lòng bấm Tải lại sau ít giây.");
+            request.setAttribute("orders", Collections.emptyList());
+            request.setAttribute("totalOrdersCount", 0L);
+            request.setAttribute("totalRevenue", 0.0);
+            request.setAttribute("completedCount", 0L);
+            request.setAttribute("pendingCount", 0L);
+            request.setAttribute("cancelledCount", 0L);
+            request.setAttribute("tables", Collections.emptyList());
+            request.setAttribute("drinkOptions", Collections.emptyList());
+            request.setAttribute("hasMoreOrders", false);
+        }
 
         request.getRequestDispatcher("/admin/invoices.jsp").forward(request, response);
     }
 
-    // Xử lý AJAX nạp thêm hóa đơn ngầm (Load More)
+    // Trả chi tiết 1 hóa đơn dạng JSON (chỉ tải OrderDetail + Drink.hinhAnh khi admin bấm xem chi tiết)
+    private void getInvoiceDetailJson(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        response.setContentType("application/json;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-store");
+
+        Integer id = parseIntSafe(request.getParameter("id"));
+        if (id == null || id <= 0) {
+            writeJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "Mã hóa đơn không hợp lệ.");
+            return;
+        }
+
+        Order order;
+        try {
+            order = orderDao.findById(id);
+        } catch (Exception e) {
+            JpaUtils.resetFactoryOnNetworkFailure(e);
+            LOGGER.log(Level.SEVERE, "Lỗi tải chi tiết hóa đơn id=" + id, e);
+            writeJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "Không thể tải chi tiết hóa đơn. Vui lòng thử lại.");
+            return;
+        }
+
+        if (order == null) {
+            writeJsonError(response, HttpServletResponse.SC_NOT_FOUND, "Không tìm thấy hóa đơn.");
+            return;
+        }
+
+        NumberFormat currencyFmt = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("vi-VN"));
+        ZoneId zone = ZoneId.systemDefault();
+
+        String dateStr = order.getNgayTao() != null
+                ? Instant.ofEpochMilli(order.getNgayTao().getTime()).atZone(zone).format(FULL_DATETIME_FMT)
+                : "";
+        String location = order.getTable() != null && order.getTable().getTenBan() != null
+                ? order.getTable().getTenBan()
+                : "Mang về";
+        String customerName = order.getCustomer() != null && order.getCustomer().getHoTen() != null
+                ? order.getCustomer().getHoTen()
+                : "Khách vãng lai";
+        String customerPhone = order.getCustomer() != null && order.getCustomer().getSoDienThoai() != null
+                ? order.getCustomer().getSoDienThoai()
+                : "";
+        String staffName = order.getUser() != null && order.getUser().getHoTen() != null
+                ? order.getUser().getHoTen()
+                : "Hệ thống";
+        String note = order.getGhiChu() != null ? order.getGhiChu() : "";
+        String status = order.getTrangThai() != null ? order.getTrangThai() : "";
+
+        StringBuilder json = new StringBuilder(512);
+        json.append("{");
+        json.append("\"id\":").append(order.getMaHoaDon()).append(",");
+        json.append("\"dateStr\":\"").append(escapeJson(dateStr)).append("\",");
+        json.append("\"location\":\"").append(escapeJson(location)).append("\",");
+        json.append("\"customerName\":\"").append(escapeJson(customerName)).append("\",");
+        json.append("\"customerPhone\":\"").append(escapeJson(customerPhone)).append("\",");
+        json.append("\"staffName\":\"").append(escapeJson(staffName)).append("\",");
+        json.append("\"note\":\"").append(escapeJson(note)).append("\",");
+        json.append("\"status\":\"").append(escapeJson(status)).append("\",");
+        json.append("\"total\":").append(Math.round(order.getTongTien())).append(",");
+        json.append("\"formattedTotal\":\"").append(escapeJson(currencyFmt.format(order.getTongTien()))).append("\",");
+        json.append("\"items\":[");
+
+        List<OrderDetail> details = order.getOrderDetails();
+        if (details != null) {
+            for (int i = 0; i < details.size(); i++) {
+                OrderDetail d = details.get(i);
+                if (i > 0) json.append(",");
+                Drink drink = d.getDrink();
+                String name = drink != null && drink.getTenSanPham() != null ? drink.getTenSanPham() : "N/A";
+                String image = drink != null && drink.getHinhAnh() != null ? drink.getHinhAnh() : "";
+                String size = d.getSizeNuoc() != null ? d.getSizeNuoc() : "";
+                long unitPrice = Math.round(d.getDonGia());
+                int quantity = d.getSoLuong();
+                long subtotal = Math.round(d.getDonGia() * quantity);
+                String itemNote = d.getGhiChu() != null ? d.getGhiChu() : "";
+
+                json.append("{");
+                json.append("\"name\":\"").append(escapeJson(name)).append("\",");
+                json.append("\"image\":\"").append(escapeJson(image)).append("\",");
+                json.append("\"size\":\"").append(escapeJson(size)).append("\",");
+                json.append("\"unitPrice\":").append(unitPrice).append(",");
+                json.append("\"quantity\":").append(quantity).append(",");
+                json.append("\"subtotal\":").append(subtotal).append(",");
+                json.append("\"note\":\"").append(escapeJson(itemNote)).append("\"");
+                json.append("}");
+            }
+        }
+
+        json.append("]}");
+
+        response.setStatus(HttpServletResponse.SC_OK);
+        PrintWriter out = response.getWriter();
+        out.print(json.toString());
+        out.flush();
+    }
+
+    // Xử lý AJAX nạp thêm hóa đơn ngầm (Load More - bản tóm tắt nhẹ không kèm chi tiết món/ảnh Base64)
     private void loadMoreInvoices(HttpServletRequest request, HttpServletResponse response)
             throws IOException {
         response.setContentType("application/json;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-store");
 
         int offset = 0;
-        int limit = 15;
+        int limit = DEFAULT_PAGE_SIZE;
         Integer parsedOffset = parseIntSafe(request.getParameter("offset"));
         Integer parsedLimit = parseIntSafe(request.getParameter("limit"));
         if (parsedOffset != null) offset = parsedOffset;
@@ -224,8 +344,18 @@ public class InvoiceServlet extends HttpServlet {
         DateRange range = parseDateRange(request.getParameter("date"));
         String statusParam = normalizeStatusParam(request.getParameter("status"));
 
-        List<Order> orders = orderDao.findByDateRange(range.startDate, range.endDate, statusParam, offset, limit);
-        long totalCount = orderDao.countByDateRange(range.startDate, range.endDate, statusParam);
+        List<Order> orders;
+        long totalCount;
+        try {
+            orders = orderDao.findSummariesByDateRange(range.startDate, range.endDate, statusParam, offset, limit);
+            totalCount = orderDao.countByDateRange(range.startDate, range.endDate, statusParam);
+        } catch (Exception e) {
+            JpaUtils.resetFactoryOnNetworkFailure(e);
+            LOGGER.log(Level.SEVERE, "Lỗi tải thêm danh sách hóa đơn", e);
+            writeJsonError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "Không thể tải thêm hóa đơn. Vui lòng thử lại.");
+            return;
+        }
 
         NumberFormat currencyFmt = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("vi-VN"));
         ZoneId zone = ZoneId.systemDefault();
@@ -243,32 +373,20 @@ public class InvoiceServlet extends HttpServlet {
             Order o = orders.get(i);
             if (i > 0) json.append(",");
 
-            String customerName = o.getCustomer() != null ? o.getCustomer().getHoTen() : "Khách vãng lai";
-            String customerPhone = o.getCustomer() != null ? o.getCustomer().getSoDienThoai() : "";
-            String tableName = o.getTable() != null ? o.getTable().getTenBan() : "Mang về";
+            String customerName = o.getCustomer() != null && o.getCustomer().getHoTen() != null
+                    ? o.getCustomer().getHoTen() : "Khách vãng lai";
+            String customerPhone = o.getCustomer() != null && o.getCustomer().getSoDienThoai() != null
+                    ? o.getCustomer().getSoDienThoai() : "";
+            String tableName = o.getTable() != null && o.getTable().getTenBan() != null
+                    ? o.getTable().getTenBan() : "Mang về";
             String tableId = o.getTable() != null ? String.valueOf(o.getTable().getMaBan()) : "";
-            String staffName = o.getUser() != null ? o.getUser().getHoTen() : "Hệ thống";
-
-            StringBuilder itemsHtml = new StringBuilder();
-            if (o.getOrderDetails() != null) {
-                for (OrderDetail d : o.getOrderDetails()) {
-                    String drinkName = d.getDrink() != null ? d.getDrink().getTenSanPham() : "N/A";
-                    itemsHtml.append("<div class='d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom'>")
-                             .append("<div>")
-                             .append("<div class='fw-bold text-dark'>").append(escapeHtml(drinkName)).append("</div>")
-                             .append("<small class='text-muted'>").append((long) d.getDonGia()).append(" đ x ").append(d.getSoLuong()).append("</small>");
-                    if (d.getGhiChu() != null && !d.getGhiChu().isEmpty()) {
-                        itemsHtml.append("<br><small class='text-danger fst-italic'>Note: ").append(escapeHtml(d.getGhiChu())).append("</small>");
-                    }
-                    itemsHtml.append("</div>")
-                             .append("<span class='fw-bold text-dark'>").append((long) (d.getDonGia() * d.getSoLuong())).append(" đ</span>")
-                             .append("</div>");
-                }
-            }
-
+            String staffName = o.getUser() != null && o.getUser().getHoTen() != null
+                    ? o.getUser().getHoTen() : "Hệ thống";
             String dateStr = o.getNgayTao() != null
                     ? Instant.ofEpochMilli(o.getNgayTao().getTime()).atZone(zone).format(FULL_DATETIME_FMT)
                     : "";
+            boolean deletable = !("DaThanhToan".equals(o.getTrangThai())
+                    || "DaThanhToanOnline".equals(o.getTrangThaiThanhToan()));
 
             json.append("{");
             json.append("\"id\":").append(o.getMaHoaDon()).append(",");
@@ -279,18 +397,26 @@ public class InvoiceServlet extends HttpServlet {
             json.append("\"customerName\":\"").append(escapeJson(customerName)).append("\",");
             json.append("\"customerPhone\":\"").append(escapeJson(customerPhone)).append("\",");
             json.append("\"staffName\":\"").append(escapeJson(staffName)).append("\",");
-            json.append("\"total\":").append((long) o.getTongTien()).append(",");
+            json.append("\"total\":").append(Math.round(o.getTongTien())).append(",");
             json.append("\"formattedTotal\":\"").append(escapeJson(currencyFmt.format(o.getTongTien()))).append("\",");
             json.append("\"status\":\"").append(escapeJson(o.getTrangThai())).append("\",");
             json.append("\"note\":\"").append(escapeJson(o.getGhiChu())).append("\",");
-            json.append("\"itemsHtml\":\"").append(escapeJson(itemsHtml.toString())).append("\"");
+            json.append("\"deletable\":").append(deletable);
             json.append("}");
         }
 
         json.append("]}");
 
+        response.setStatus(HttpServletResponse.SC_OK);
         PrintWriter out = response.getWriter();
         out.print(json.toString());
+        out.flush();
+    }
+
+    private void writeJsonError(HttpServletResponse response, int status, String message) throws IOException {
+        response.setStatus(status);
+        PrintWriter out = response.getWriter();
+        out.print("{\"error\":\"" + escapeJson(message) + "\"}");
         out.flush();
     }
 
@@ -325,15 +451,6 @@ public class InvoiceServlet extends HttpServlet {
 
     private String normalizeStatusParam(String statusParam) {
         return (statusParam == null || statusParam.trim().isEmpty()) ? "All" : statusParam.trim();
-    }
-
-    private String escapeHtml(String input) {
-        if (input == null) return "";
-        return input.replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                    .replace("\"", "&quot;")
-                    .replace("'", "&#39;");
     }
 
     private String escapeJson(String input) {

@@ -39,6 +39,7 @@
                     <div class="bg-white rounded-4 border p-2 h-100 d-flex flex-column shadow-sm" style="border-color: rgba(255, 193, 7, 0.35) !important;">
                         <div class="position-relative overflow-hidden rounded-3 mb-2" style="height: 155px; background-color: var(--input-bg);">
                             <img src="${bImgUrl}" class="w-100 h-100" style="object-fit: cover;" alt="<c:out value='${bDrink.tenSanPham}' />"
+                                 loading="lazy" decoding="async"
                                  onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
                             <button type="button"
                                     class="btn-ask-drink"

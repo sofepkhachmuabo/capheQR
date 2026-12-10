@@ -46,6 +46,7 @@ public class ChatDao {
 
     /**
      * Đảm bảo các bảng chat và các cột bổ sung cho thanh toán/chat tồn tại trong PostgreSQL.
+     * Kiểm tra nhanh qua information_schema trước để tránh chạy 9 câu DDL khóa bảng HoaDon khi schema đã sẵn sàng.
      */
     public static void ensureSchema() {
         if (schemaEnsured) {
@@ -59,6 +60,11 @@ public class ChatDao {
             EntityTransaction tx = null;
             try {
                 em = JpaUtils.getEntityManager();
+                if (isSchemaReady(em)) {
+                    schemaEnsured = true;
+                    return;
+                }
+
                 tx = em.getTransaction();
                 tx.begin();
 
@@ -115,6 +121,22 @@ public class ChatDao {
                     em.close();
                 }
             }
+        }
+    }
+
+    private static boolean isSchemaReady(EntityManager em) {
+        try {
+            Object countObj = em.createNativeQuery(
+                    "SELECT COUNT(DISTINCT LOWER(table_name) || '.' || LOWER(column_name)) " +
+                    "FROM information_schema.columns " +
+                    "WHERE (LOWER(table_name) = 'phienchat' AND LOWER(column_name) = 'daguinhacdoi') " +
+                    "   OR (LOWER(table_name) = 'tinnhanchat' AND LOWER(column_name) = 'matinnhan') " +
+                    "   OR (LOWER(table_name) = 'hoadon' AND LOWER(column_name) IN ('phuongthucthanhtoan', 'trangthaithanhtoan')) " +
+                    "   OR (LOWER(table_name) = 'chitiethoadon' AND LOWER(column_name) = 'sizenuoc')"
+            ).getSingleResult();
+            return countObj instanceof Number && ((Number) countObj).intValue() >= 5;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 

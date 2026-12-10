@@ -206,6 +206,19 @@ public class OrderDao {
      * Lấy danh sách đơn hàng trong khoảng thời gian và lọc theo trạng thái có hỗ trợ phân trang chuẩn SQL.
      */
     public List<Order> findByDateRange(Date startDate, Date endDate, String status, int firstResult, int maxResults) {
+        return findByDateRangeInternal(startDate, endDate, status, firstResult, maxResults, true);
+    }
+
+    /**
+     * Lấy danh sách tóm tắt hóa đơn có phân trang chuẩn SQL mà KHÔNG nạp OrderDetail và Drink.hinhAnh Base64.
+     * Dùng cho trang danh sách hóa đơn (/admin/invoices) và phân trang Load More để giảm tải bộ nhớ & băng thông DB.
+     */
+    public List<Order> findSummariesByDateRange(Date startDate, Date endDate, String status, int firstResult, int maxResults) {
+        return findByDateRangeInternal(startDate, endDate, status, firstResult, maxResults, false);
+    }
+
+    private List<Order> findByDateRangeInternal(
+            Date startDate, Date endDate, String status, int firstResult, int maxResults, boolean includeDetails) {
         EntityManager em = JpaUtils.getEntityManager();
         try {
             StringBuilder sbId = new StringBuilder("SELECT o.maHoaDon FROM Order o WHERE 1=1 ");
@@ -238,7 +251,9 @@ public class OrderDao {
             TypedQuery<Order> queryFull = em.createQuery(jpqlFull, Order.class);
             queryFull.setParameter("ids", ids);
             List<Order> list = queryFull.getResultList();
-            fetchDetailsForOrders(em, list);
+            if (includeDetails) {
+                fetchDetailsForOrders(em, list);
+            }
             return list;
         } finally {
             em.close();

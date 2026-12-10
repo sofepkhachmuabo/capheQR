@@ -6,6 +6,7 @@ import entity.Drink;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import utils.JpaUtils;
+import utils.MenuCache;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -119,6 +120,7 @@ public class ComboService {
             }
 
             tx.commit();
+            MenuCache.invalidateDrinks();
             return combo;
         } catch (IllegalArgumentException iae) {
             if (tx != null && tx.isActive()) tx.rollback();
@@ -149,6 +151,7 @@ public class ComboService {
             drink.setThuTuTheoMua(Math.max(0, seasonalOrder));
             Drink updated = em.merge(drink);
             tx.commit();
+            MenuCache.invalidateDrinks();
             return updated;
         } catch (IllegalArgumentException iae) {
             if (tx != null && tx.isActive()) tx.rollback();

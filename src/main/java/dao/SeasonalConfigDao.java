@@ -4,6 +4,7 @@ import entity.SeasonalConfig;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import utils.JpaUtils;
+import utils.MenuCache;
 
 import java.util.Date;
 import java.util.logging.Level;
@@ -64,6 +65,7 @@ public class SeasonalConfigDao {
                 cfg = em.merge(cfg);
             }
             tx.commit();
+            MenuCache.invalidateMenu();
             return cfg;
         } catch (Exception e) {
             if (tx != null && tx.isActive()) tx.rollback();

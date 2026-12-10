@@ -11,6 +11,7 @@
     let lastPendingCount = -1;
     let lastStatusHash = "";
     let isInitialFetch = true;
+    let isPollingInFlight = false;
     let pendingRefreshAfterModal = false;
     let isReloadScheduled = false;
     let pollInterval = 3000;
@@ -181,10 +182,18 @@
     });
 
     function pollNewOrders() {
+        if (isPollingInFlight || document.hidden) return;
+        isPollingInFlight = true;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         const url = contextPath + '/notify/orders/poll?lastOrderId=' + lastOrderId + '&lastDetailId=' + lastDetailId;
 
-        fetch(url, { cache: 'no-store' })
-            .then(res => res.json())
+        fetch(url, { cache: 'no-store', signal: controller.signal })
+            .then(res => {
+                if (!res.ok) return null;
+                return res.json();
+            })
             .then(data => {
                 if (!data) return;
 
@@ -259,6 +268,10 @@
             })
             .catch(() => {
                 // Ignore transient polling error
+            })
+            .finally(() => {
+                clearTimeout(timeoutId);
+                isPollingInFlight = false;
             });
     }
 
@@ -266,6 +279,11 @@
         restoreRecentToastsAfterReload();
         pollNewOrders();
         setInterval(pollNewOrders, pollInterval);
+        document.addEventListener('visibilitychange', function() {
+            if (!document.hidden && !isPollingInFlight) {
+                pollNewOrders();
+            }
+        });
     }
 
     if (document.readyState === 'loading') {

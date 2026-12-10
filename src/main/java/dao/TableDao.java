@@ -4,9 +4,12 @@ import entity.Table;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.TypedQuery;
+import org.hibernate.Session;
 import utils.JpaUtils;
+import utils.MenuCache;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -116,6 +119,7 @@ public class TableDao {
             tx.begin();
             em.persist(table);
             tx.commit();
+            MenuCache.invalidateTables();
             return table;
         } catch (Exception e) {
             if (tx != null && tx.isActive()) {
@@ -141,6 +145,7 @@ public class TableDao {
             tx.begin();
             Table merged = em.merge(table);
             tx.commit();
+            MenuCache.invalidateTables();
             return merged;
         } catch (Exception e) {
             if (tx != null && tx.isActive()) {
@@ -164,8 +169,11 @@ public class TableDao {
             Table table = em.find(Table.class, id);
             if (table != null) {
                 em.remove(table);
+                em.flush();
+                syncSequenceToMaxId(em);
             }
             tx.commit();
+            MenuCache.invalidateTables();
         } catch (Exception e) {
             if (tx != null && tx.isActive()) {
                 tx.rollback();
@@ -174,6 +182,40 @@ public class TableDao {
             throw new RuntimeException("Lỗi khi xóa bàn.", e);
         } finally {
             em.close();
+        }
+    }
+
+    /**
+     * Đồng bộ lại bộ đếm tự tăng (MaBan) về MAX(MaBan) sau khi xóa bàn.
+     * - Xóa bàn ở cuối danh sách: sequence lùi về MAX(MaBan) để bàn tạo mới nhận đúng ID kế tiếp.
+     * - Xóa bàn ở giữa danh sách: MAX(MaBan) giữ nguyên nên không tái sử dụng ID cũ tránh trùng QR.
+     */
+    private void syncSequenceToMaxId(EntityManager em) {
+        try {
+            String productName = em.unwrap(Session.class).doReturningWork(conn -> {
+                String name = conn.getMetaData().getDatabaseProductName();
+                return name != null ? name.toLowerCase(Locale.ROOT) : "";
+            });
+
+            if (productName.contains("postgresql")) {
+                Object seqName = em.createNativeQuery("SELECT pg_get_serial_sequence('ban', 'maban')")
+                        .getSingleResult();
+                if (seqName != null && !seqName.toString().trim().isEmpty()) {
+                    em.createNativeQuery(
+                            "SELECT setval(pg_get_serial_sequence('ban', 'maban'), " +
+                            "COALESCE((SELECT MAX(maban) FROM ban), 1), " +
+                            "(SELECT COUNT(*) > 0 FROM ban))"
+                    ).getSingleResult();
+                }
+            } else if (productName.contains("h2")) {
+                Number maxObj = em.createQuery("SELECT COALESCE(MAX(t.maBan), 0) FROM Table t", Number.class)
+                        .getSingleResult();
+                long nextId = (maxObj != null ? maxObj.longValue() : 0L) + 1L;
+                em.createNativeQuery("ALTER TABLE Ban ALTER COLUMN MaBan RESTART WITH " + nextId)
+                        .executeUpdate();
+            }
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Không thể đồng bộ sequence MaBan sau khi xóa bàn.", e);
         }
     }
 }

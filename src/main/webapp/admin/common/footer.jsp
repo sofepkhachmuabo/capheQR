@@ -6,10 +6,10 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
 <!-- Script Tự động kiểm tra & Thông báo đơn hàng mới (Real-time Order Auto Notifier) -->
-<script src="${pageContext.request.contextPath}/common/js/order-auto-notifier.js"></script>
+<script src="${pageContext.request.contextPath}/common/js/order-auto-notifier.js?v=20261208"></script>
 
 <!-- Script Tự động kiểm tra & Thông báo cập nhật chấm công (Real-time Attendance Auto Notifier) -->
-<script src="${pageContext.request.contextPath}/common/js/attendance-auto-notifier.js"></script>
+<script src="${pageContext.request.contextPath}/common/js/attendance-auto-notifier.js?v=20261208"></script>
 
 <!-- Script Điều khiển Sidebar Accordion & Mobile Drawer (a11y) -->
 <script>
@@ -72,6 +72,6 @@
         });
     });
 </script>
-<script src="${pageContext.request.contextPath}/common/js/chat-auto-notifier.js"></script>
+<script src="${pageContext.request.contextPath}/common/js/chat-auto-notifier.js?v=20261208"></script>
 </body>
 </html>

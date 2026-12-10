@@ -5,6 +5,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityTransaction;
 import jakarta.persistence.TypedQuery;
 import utils.JpaUtils;
+import utils.MenuCache;
 
 import java.util.List;
 import java.util.logging.Level;
@@ -64,6 +65,7 @@ public class CategoryDao {
             tx.begin();
             em.persist(category);
             tx.commit();
+            MenuCache.invalidateMenu();
             return category;
         } catch (Exception e) {
             if (tx != null && tx.isActive()) tx.rollback();
@@ -84,6 +86,7 @@ public class CategoryDao {
             tx.begin();
             Category merged = em.merge(category);
             tx.commit();
+            MenuCache.invalidateMenu();
             return merged;
         } catch (Exception e) {
             if (tx != null && tx.isActive()) tx.rollback();
@@ -111,6 +114,7 @@ public class CategoryDao {
                 em.remove(cat);
             }
             tx.commit();
+            MenuCache.invalidateMenu();
         } catch (IllegalStateException ise) {
             if (tx != null && tx.isActive()) tx.rollback();
             throw ise;

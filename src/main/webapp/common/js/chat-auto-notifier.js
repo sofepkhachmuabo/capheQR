@@ -5,6 +5,7 @@
 (function () {
     let lastChatMessageId = 0;
     let isInitialPoll = true;
+    let isPollingInFlight = false;
     const pollInterval = 3000;
     const pathname = window.location.pathname;
     const staffIdx = pathname.indexOf('/staff/');
@@ -131,8 +132,14 @@
     }
 
     function pollNewChats() {
+        if (isPollingInFlight || document.hidden) return;
+        isPollingInFlight = true;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         const url = contextPath + '/notify/chat/poll?lastMessageId=' + lastChatMessageId;
-        fetch(url)
+
+        fetch(url, { cache: 'no-store', signal: controller.signal })
             .then(res => {
                 if (!res.ok) return null;
                 return res.json();
@@ -155,16 +162,26 @@
                 }
                 updateUnreadBadges(data.totalUnread);
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+                clearTimeout(timeoutId);
+                isPollingInFlight = false;
+            });
+    }
+
+    function startPolling() {
+        pollNewChats();
+        setInterval(pollNewChats, pollInterval);
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden && !isPollingInFlight) {
+                pollNewChats();
+            }
+        });
     }
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function () {
-            pollNewChats();
-            setInterval(pollNewChats, pollInterval);
-        });
+        document.addEventListener('DOMContentLoaded', startPolling);
     } else {
-        pollNewChats();
-        setInterval(pollNewChats, pollInterval);
+        startPolling();
     }
 })();

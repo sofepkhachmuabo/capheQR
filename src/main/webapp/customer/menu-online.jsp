@@ -469,6 +469,7 @@
                             <div class="bg-white rounded-4 border p-2 h-100 d-flex flex-column shadow-sm" style="border-color: rgba(181, 131, 90, 0.25) !important;">
                                 <div class="position-relative overflow-hidden rounded-3 mb-2" style="height: 140px; background-color: var(--input-bg);">
                                     <img src="${sImgUrl}" class="w-100 h-100" style="object-fit: cover;" alt="<c:out value='${sDrink.tenSanPham}' />"
+                                         loading="lazy" decoding="async"
                                          onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
                                     <button type="button"
                                             class="btn-ask-drink"
@@ -574,11 +575,11 @@
                                     <c:if test="${!drink.hinhAnh.startsWith('http') && !drink.hinhAnh.startsWith('data:') && !drink.hinhAnh.startsWith('/')}">
                                         <c:set var="imgUrl" value="${pageContext.request.contextPath}/images/${drink.hinhAnh}" />
                                     </c:if>
-                                    <img src="${imgUrl}" class="drink-img" alt="<c:out value='${drink.tenSanPham}' />" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
+                                    <img src="${imgUrl}" class="drink-img" alt="<c:out value='${drink.tenSanPham}' />" loading="lazy" decoding="async" onerror="this.onerror=null; this.src='${pageContext.request.contextPath}/images/ca-phe-sua.jpg';">
                                 </c:when>
                                 <c:otherwise>
                                     <c:set var="imgUrl" value="${pageContext.request.contextPath}/images/ca-phe-sua.jpg" />
-                                    <img src="${imgUrl}" class="drink-img" alt="<c:out value='${drink.tenSanPham}' />">
+                                    <img src="${imgUrl}" class="drink-img" alt="<c:out value='${drink.tenSanPham}' />" loading="lazy" decoding="async">
                                 </c:otherwise>
                             </c:choose>
                             <c:if test="${isBestSeller || drink.laCombo || drink.noiBatTheoMua}">
